@@ -49,7 +49,7 @@ class ReporteVentasScreen extends ConsumerWidget {
     final config = ref.read(configuracionProvider);
     final texto = notifier.formatearResumenParaCompartir(config);
 
-    const shareService = LocalComprobanteShareService();
+    final shareService = ref.read(comprobanteShareServiceProvider);
     await shareService.compartirSistema(
       titulo: 'Reporte de ventas - ${config.nombre}',
       contenido: texto,

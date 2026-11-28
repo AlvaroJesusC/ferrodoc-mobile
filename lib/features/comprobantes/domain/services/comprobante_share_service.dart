@@ -1,9 +1,19 @@
 import 'dart:io' show Platform;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:ferrodoc_app/features/configuracion/domain/models/configuracion_negocio.dart';
 import 'package:ferrodoc_app/features/ventas/domain/models/venta.dart';
+
+/// Normaliza un número peruano (9 dígitos o con prefijo 51) al formato `51XXXXXXXXX`.
+String normalizarTelefonoWhatsApp(String raw) {
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length == 9) {
+    return '51$digits';
+  }
+  return digits;
+}
 
 /// Contrato desacoplado para despacho de comprobantes digitales (F11, F12 / Bloque 4).
 abstract interface class ComprobanteShareService {
@@ -13,7 +23,7 @@ abstract interface class ComprobanteShareService {
     required ConfiguracionNegocio configuracion,
   });
 
-  /// Intenta despachar el mensaje al chat de WhatsApp del cliente en < 15 segundos.
+  /// Abre WhatsApp directamente en el chat del número indicado con el mensaje listo.
   Future<bool> enviarWhatsApp({
     required String telefono,
     required String mensaje,
@@ -25,10 +35,20 @@ abstract interface class ComprobanteShareService {
     required String contenido,
   });
 
-  /// Comparte el archivo físico PDF generado mediante el menú nativo del sistema.
+  /// Comparte el archivo físico PDF. Si se proporciona [telefono], intenta abrir
+  /// WhatsApp directamente al chat de ese número con el PDF adjunto.
   Future<bool> compartirArchivoPdf({
     required String pathPdf,
     required String titulo,
+    String? telefono,
+  });
+
+  /// Comparte el archivo físico Imagen PNG. Si se proporciona [telefono], intenta abrir
+  /// WhatsApp directamente al chat de ese número con la imagen adjunta.
+  Future<bool> compartirArchivoImagen({
+    required String pathImagen,
+    required String titulo,
+    String? telefono,
   });
 }
 
@@ -48,6 +68,13 @@ class LocalComprobanteShareService implements ComprobanteShareService {
     buffer.writeln('RUC: ${configuracion.ruc}');
     buffer.writeln('Dirección: ${configuracion.direccion}');
     buffer.writeln('--------------------------------');
+    if (venta.anulada) {
+      buffer.writeln('⚠️ *VENTA ANULADA*');
+      if (venta.motivoAnulacion != null && venta.motivoAnulacion!.isNotEmpty) {
+        buffer.writeln('Motivo: ${venta.motivoAnulacion}');
+      }
+      buffer.writeln('--------------------------------');
+    }
     buffer.writeln('*Comprobante:* ${venta.numeroVenta}');
     buffer.writeln(
       'Fecha: ${venta.creadoEn.day.toString().padLeft(2, '0')}/${venta.creadoEn.month.toString().padLeft(2, '0')}/${venta.creadoEn.year} ${venta.creadoEn.hour.toString().padLeft(2, '0')}:${venta.creadoEn.minute.toString().padLeft(2, '0')}',
@@ -105,14 +132,27 @@ class LocalComprobanteShareService implements ComprobanteShareService {
   Future<bool> compartirArchivoPdf({
     required String pathPdf,
     required String titulo,
+    String? telefono,
+  }) async {
+    return true;
+  }
+
+  @override
+  Future<bool> compartirArchivoImagen({
+    required String pathImagen,
+    required String titulo,
+    String? telefono,
   }) async {
     return true;
   }
 }
 
-/// Implementación real conectada a [url_launcher] y [share_plus] para producción.
+/// Implementación real conectada a canal nativo de WhatsApp, [url_launcher] y [share_plus].
 class DeviceComprobanteShareService implements ComprobanteShareService {
   const DeviceComprobanteShareService();
+
+  static const MethodChannel _whatsAppChannel =
+      MethodChannel('ferrodoc/whatsapp_share');
 
   @override
   String formatearMensajeWhatsApp({
@@ -135,21 +175,46 @@ class DeviceComprobanteShareService implements ComprobanteShareService {
       return true;
     }
 
-    try {
-      final encodedMessage = Uri.encodeComponent(mensaje);
-      final uri = Uri.parse('https://wa.me/51$telefono?text=$encodedMessage');
+    final fullPhone = normalizarTelefonoWhatsApp(telefono);
+    if (fullPhone.isEmpty) return false;
 
-      final canLaunch = await canLaunchUrl(uri);
-      if (!canLaunch) {
-        return false;
-      }
-      return await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-    } catch (_) {
-      return false;
+    // 1. En Android, abrir directamente la app WhatsApp / WhatsApp Business en el chat del número
+    if (Platform.isAndroid) {
+      try {
+        final openedNative = await _whatsAppChannel.invokeMethod<bool>(
+          'openWhatsAppChat',
+          {'phone': fullPhone, 'message': mensaje},
+        );
+        if (openedNative == true) return true;
+      } catch (_) {}
     }
+
+    // 2. Esquema nativo whatsapp://send
+    final encodedMessage = Uri.encodeComponent(mensaje);
+    try {
+      final nativeUri =
+          Uri.parse('whatsapp://send?phone=$fullPhone&text=$encodedMessage');
+      if (await canLaunchUrl(nativeUri)) {
+        final launched = await launchUrl(
+          nativeUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (launched) return true;
+      }
+    } catch (_) {}
+
+    // 3. Fallback universal wa.me (sin bloquear si el dispositivo usa WhatsApp vía link)
+    try {
+      final webUri = Uri.parse('https://wa.me/$fullPhone?text=$encodedMessage');
+      if (await canLaunchUrl(webUri)) {
+        return await launchUrl(
+          webUri,
+          mode: LaunchMode.externalApplication,
+        );
+      }
+    } catch (_) {}
+
+    return false;
   }
 
   @override
@@ -172,25 +237,73 @@ class DeviceComprobanteShareService implements ComprobanteShareService {
     }
   }
 
-  @override
-  Future<bool> compartirArchivoPdf({
-    required String pathPdf,
+  Future<bool> _compartirArchivoConWhatsAppOFallback({
+    required String filePath,
+    required String mimeType,
     required String titulo,
+    required String? telefono,
   }) async {
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
       return true;
     }
 
+    // Si el usuario ingresó un número válido, intentar abrir WhatsApp directo al chat con el archivo
+    final cleanPhone =
+        telefono != null ? normalizarTelefonoWhatsApp(telefono) : '';
+    if (Platform.isAndroid && cleanPhone.length >= 9) {
+      try {
+        final openedNative = await _whatsAppChannel.invokeMethod<bool>(
+          'sendFileToWhatsApp',
+          {
+            'phone': cleanPhone,
+            'filePath': filePath,
+            'mimeType': mimeType,
+            'caption': '$titulo - Ferretería AYM',
+          },
+        );
+        if (openedNative == true) return true;
+      } catch (_) {}
+    }
+
+    // Fallback al menú nativo del sistema con el archivo adjunto
     try {
       final result = await Share.shareXFiles(
-        [XFile(pathPdf)],
-        text: 'Comprobante de compra - Ferretería AYM',
+        [XFile(filePath, mimeType: mimeType)],
+        text: '$titulo - Ferretería AYM',
         subject: titulo,
       );
       return result.status != ShareResultStatus.unavailable;
     } catch (_) {
       return false;
     }
+  }
+
+  @override
+  Future<bool> compartirArchivoPdf({
+    required String pathPdf,
+    required String titulo,
+    String? telefono,
+  }) {
+    return _compartirArchivoConWhatsAppOFallback(
+      filePath: pathPdf,
+      mimeType: 'application/pdf',
+      titulo: titulo,
+      telefono: telefono,
+    );
+  }
+
+  @override
+  Future<bool> compartirArchivoImagen({
+    required String pathImagen,
+    required String titulo,
+    String? telefono,
+  }) {
+    return _compartirArchivoConWhatsAppOFallback(
+      filePath: pathImagen,
+      mimeType: 'image/png',
+      titulo: titulo,
+      telefono: telefono,
+    );
   }
 }
 

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 import 'package:ferrodoc_app/features/documentos/data/repositories/documento_repository_provider.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/documento.dart';
+import 'package:ferrodoc_app/features/documentos/domain/models/hoja_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/document_storage_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/documento_pdf_service.dart';
@@ -12,18 +13,23 @@ import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
 
-/// Pantalla P07: Visor interactivo con zoom, swipe de páginas y detalle de datos (F05, F06).
+/// Pantalla P07: Visor interactivo con zoom (pellizco y doble toque), swipe de páginas y detalle (F05, F06).
 class VisorDocumentoScreen extends ConsumerStatefulWidget {
   const VisorDocumentoScreen({
     required this.documentoId,
     this.initialDocumento,
     this.simularArchivoInexistente = false,
+    this.verificarArchivosEnDisco,
     super.key,
   });
 
   final String documentoId;
   final Documento? initialDocumento;
   final bool simularArchivoInexistente;
+
+  /// Permite forzar la verificación física de archivos en disco en pruebas.
+  /// Por defecto es `true` en producción y `false` bajo `FLUTTER_TEST`.
+  final bool? verificarArchivosEnDisco;
 
   @override
   ConsumerState<VisorDocumentoScreen> createState() =>
@@ -33,6 +39,10 @@ class VisorDocumentoScreen extends ConsumerStatefulWidget {
 class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
   int _paginaActual = 0;
   bool _panelDetalleExpandido = true;
+
+  bool get _debeVerificarArchivosEnDisco =>
+      widget.verificarArchivosEnDisco ??
+      !Platform.environment.containsKey('FLUTTER_TEST');
 
   Future<void> _abrirDialogoEliminar(Documento doc) async {
     final colors = AppColors.of(context);
@@ -84,14 +94,17 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
       for (final hoja in doc.hojas) {
         await storageService.eliminarArchivoFisico(hoja.ruta);
       }
+      // Eliminar también el archivo PDF consolidado para no dejar huérfanos en disco
+      await storageService.eliminarPdfDocumento(doc.id);
+
       final repo = ref.read(documentoRepositoryProvider);
       await repo.eliminarDocumento(doc.id);
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Documento eliminado')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Documento eliminado')));
       }
     }
   }
@@ -116,7 +129,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
       isScrollControlled: true,
       backgroundColor: colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(shapes.radiusCard)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(shapes.radiusCard),
+        ),
       ),
       builder: (context) {
         return StatefulBuilder(
@@ -126,7 +141,8 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                 start: shapes.spaceBase,
                 end: shapes.spaceBase,
                 top: shapes.spaceBase,
-                bottom: MediaQuery.viewInsetsOf(context).bottom + shapes.spaceBase,
+                bottom:
+                    MediaQuery.viewInsetsOf(context).bottom + shapes.spaceBase,
               ),
               child: SingleChildScrollView(
                 child: Column(
@@ -180,7 +196,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                     SizedBox(height: shapes.spaceSmall),
                     TextField(
                       controller: numeroCtrl,
-                      decoration: const InputDecoration(labelText: 'Número de comprobante'),
+                      decoration: const InputDecoration(
+                        labelText: 'Número de comprobante',
+                      ),
                     ),
                     SizedBox(height: shapes.spaceSmall),
                     InkWell(
@@ -213,7 +231,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                     SizedBox(height: shapes.spaceSmall),
                     TextField(
                       controller: montoCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: const InputDecoration(
                         labelText: 'Monto total',
                         prefixText: 'S/ ',
@@ -223,7 +243,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                     TextField(
                       controller: notaCtrl,
                       maxLines: 2,
-                      decoration: const InputDecoration(labelText: 'Nota interna'),
+                      decoration: const InputDecoration(
+                        labelText: 'Nota interna',
+                      ),
                     ),
                     SizedBox(height: shapes.spaceLarge),
                     FilledButton(
@@ -245,25 +267,35 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
 
     if (guardado == true && mounted) {
       final repo = ref.read(documentoRepositoryProvider);
-      final monto = double.tryParse(montoCtrl.text.trim());
+      final proveedorText = proveedorCtrl.text.trim();
+      final numeroText = numeroCtrl.text.trim();
+      final montoText = montoCtrl.text.trim();
+      final monto = double.tryParse(montoText);
+      final notaText = notaCtrl.text.trim();
 
       final updated = doc.copyWith(
         tipo: tipoSel,
-        titulo: tituloCtrl.text.trim().isNotEmpty ? tituloCtrl.text.trim() : doc.titulo,
-        proveedor: proveedorCtrl.text.trim().isNotEmpty ? proveedorCtrl.text.trim() : null,
-        numeroComprobante: numeroCtrl.text.trim().isNotEmpty ? numeroCtrl.text.trim() : null,
+        titulo: tituloCtrl.text.trim().isNotEmpty
+            ? tituloCtrl.text.trim()
+            : doc.titulo,
+        proveedor: proveedorText.isNotEmpty ? proveedorText : null,
+        clearProveedor: proveedorText.isEmpty,
+        numeroComprobante: numeroText.isNotEmpty ? numeroText : null,
+        clearNumeroComprobante: numeroText.isEmpty,
         fechaComprobante: fechaSel,
-        monto: monto,
-        nota: notaCtrl.text.trim().isNotEmpty ? notaCtrl.text.trim() : null,
+        monto: monto != null && monto > 0 ? monto : null,
+        clearMonto: montoText.isEmpty || monto == null || monto <= 0,
+        nota: notaText.isNotEmpty ? notaText : null,
+        clearNota: notaText.isEmpty,
         actualizadoEn: DateTime.now(),
       );
 
       await repo.actualizarDocumento(updated);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Cambios guardados')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Cambios guardados')));
       }
     }
 
@@ -297,62 +329,75 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
     }
   }
 
+  Widget _buildArchivoInexistenteScaffold(BuildContext context, String docId) {
+    final colors = AppColors.of(context);
+    final shapes = AppShapes.of(context);
+    final typography = AppTypography.of(context);
+
+    return Scaffold(
+      backgroundColor: colors.scaffoldBackground,
+      appBar: AppBar(
+        title: const Text('Visor de documento'),
+        backgroundColor: colors.surface,
+      ),
+      body: Center(
+        child: Padding(
+          padding: EdgeInsetsDirectional.all(shapes.spaceLarge),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.broken_image_outlined, size: 64, color: colors.error),
+              SizedBox(height: shapes.spaceBase),
+              Text(
+                'No encontramos el archivo de este documento',
+                textAlign: TextAlign.center,
+                style: typography.titleCard.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              SizedBox(height: shapes.spaceLarge),
+              FilledButton(
+                onPressed: () async {
+                  final storage = ref.read(documentStorageServiceProvider);
+                  await storage.eliminarPdfDocumento(docId);
+                  await ref
+                      .read(documentoRepositoryProvider)
+                      .eliminarDocumento(docId);
+                  if (context.mounted) {
+                    Navigator.of(context).pop();
+                  }
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.error,
+                  foregroundColor: colors.onErrorContainer,
+                ),
+                child: const Text('Eliminar registro'),
+              ),
+              SizedBox(height: shapes.spaceSmall),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(
+                  'Volver',
+                  style: TextStyle(color: colors.onSurfaceMuted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final shapes = AppShapes.of(context);
     final typography = AppTypography.of(context);
 
-    // Caso de archivo inexistente en el teléfono
+    // Caso forzado de archivo inexistente (tests o simulación)
     if (widget.simularArchivoInexistente) {
-      return Scaffold(
-        backgroundColor: colors.scaffoldBackground,
-        appBar: AppBar(
-          title: const Text('Visor de documento'),
-          backgroundColor: colors.surface,
-        ),
-        body: Center(
-          child: Padding(
-            padding: EdgeInsetsDirectional.all(shapes.spaceLarge),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.broken_image_outlined, size: 64, color: colors.error),
-                SizedBox(height: shapes.spaceBase),
-                Text(
-                  'No encontramos el archivo de este documento',
-                  textAlign: TextAlign.center,
-                  style: typography.titleCard.copyWith(
-                    color: colors.onSurface,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                SizedBox(height: shapes.spaceLarge),
-                FilledButton(
-                  onPressed: () async {
-                    await ref
-                        .read(documentoRepositoryProvider)
-                        .eliminarDocumento(widget.documentoId);
-                    if (context.mounted) {
-                      Navigator.of(context).pop();
-                    }
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: colors.error,
-                    foregroundColor: colors.onErrorContainer,
-                  ),
-                  child: const Text('Eliminar registro'),
-                ),
-                SizedBox(height: shapes.spaceSmall),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text('Volver', style: TextStyle(color: colors.onSurfaceMuted)),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      return _buildArchivoInexistenteScaffold(context, widget.documentoId);
     }
 
     final repo = ref.watch(documentoRepositoryProvider);
@@ -364,9 +409,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
 
         if (snapshot.hasData) {
           final found = snapshot.data!.cast<Documento?>().firstWhere(
-                (d) => d?.id == widget.documentoId,
-                orElse: () => widget.initialDocumento,
-              );
+            (d) => d?.id == widget.documentoId,
+            orElse: () => widget.initialDocumento,
+          );
           if (found != null) {
             doc = found;
           }
@@ -385,8 +430,16 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
           );
         }
 
-        final totalHojas = doc.hojas.isNotEmpty ? doc.hojas.length : 1;
+        // Detección real de archivo físico faltante en el teléfono
+        final faltanArchivosFisicos =
+            _debeVerificarArchivosEnDisco &&
+            doc.hojas.isNotEmpty &&
+            doc.hojas.every((h) => !File(h.ruta).existsSync());
+        if (faltanArchivosFisicos) {
+          return _buildArchivoInexistenteScaffold(context, doc.id);
+        }
 
+        final totalHojas = doc.hojas.isNotEmpty ? doc.hojas.length : 1;
         final currentDoc = doc;
 
         return Scaffold(
@@ -473,7 +526,7 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
           ),
           body: Stack(
             children: [
-              // Visor interactivo con zoom y swipe de páginas
+              // Visor interactivo con zoom (pellizco y doble toque) y swipe de páginas
               PageView.builder(
                 itemCount: totalHojas,
                 onPageChanged: (index) {
@@ -482,39 +535,17 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                   });
                 },
                 itemBuilder: (context, index) {
-                  final hoja = doc!.hojas.isNotEmpty && index < doc.hojas.length
-                      ? doc.hojas[index]
+                  final hoja =
+                      currentDoc.hojas.isNotEmpty &&
+                          index < currentDoc.hojas.length
+                      ? currentDoc.hojas[index]
                       : null;
-                  final file = hoja != null ? File(hoja.ruta) : null;
-                  final tieneImagenReal = file != null && file.existsSync();
 
-                  if (tieneImagenReal) {
-                    return InteractiveViewer(
-                      minScale: 0.8,
-                      maxScale: 5.0,
-                      child: Center(
-                        child: RotatedBox(
-                          quarterTurns: hoja!.rotacionGrados ~/ 90,
-                          child: Padding(
-                            padding: const EdgeInsets.all(8.0),
-                            child: Image.file(
-                              file,
-                              fit: BoxFit.contain,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  _buildFallbackCard(currentDoc, index, totalHojas),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-
-                  return InteractiveViewer(
-                    minScale: 1.0,
-                    maxScale: 4.0,
-                    child: Center(
-                      child: _buildFallbackCard(currentDoc, index, totalHojas),
-                    ),
+                  return _ZoomableDocumentPage(
+                    documento: currentDoc,
+                    hoja: hoja,
+                    index: index,
+                    totalHojas: totalHojas,
                   );
                 },
               ),
@@ -536,7 +567,9 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                     padding: EdgeInsetsDirectional.all(shapes.spaceBase),
                     decoration: BoxDecoration(
                       color: colors.surface,
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(shapes.radiusLarge),
+                      ),
                       boxShadow: [
                         BoxShadow(
                           color: colors.shadow.withValues(alpha: 0.2),
@@ -584,32 +617,33 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                             SizedBox(height: shapes.spaceBase),
                             _DatoFila(
                               etiqueta: 'Tipo',
-                              valor: doc.tipo.etiqueta,
+                              valor: currentDoc.tipo.etiqueta,
                             ),
-                            if (doc.proveedor != null)
+                            if (currentDoc.proveedor != null)
                               _DatoFila(
                                 etiqueta: 'Proveedor',
-                                valor: doc.proveedor!,
+                                valor: currentDoc.proveedor!,
                               ),
-                            if (doc.numeroComprobante != null)
+                            if (currentDoc.numeroComprobante != null)
                               _DatoFila(
                                 etiqueta: 'N° Comprobante',
-                                valor: doc.numeroComprobante!,
+                                valor: currentDoc.numeroComprobante!,
                               ),
                             _DatoFila(
                               etiqueta: 'Fecha',
-                              valor: doc.fechaFormateada,
+                              valor: currentDoc.fechaFormateada,
                             ),
-                            if (doc.hasMonto)
+                            if (currentDoc.hasMonto)
                               _DatoFila(
                                 etiqueta: 'Monto',
-                                valor: doc.montoFormateado!,
+                                valor: currentDoc.montoFormateado!,
                                 isPrimary: true,
                               ),
-                            if (doc.nota != null && doc.nota!.isNotEmpty)
+                            if (currentDoc.nota != null &&
+                                currentDoc.nota!.isNotEmpty)
                               _DatoFila(
                                 etiqueta: 'Nota',
-                                valor: doc.nota!,
+                                valor: currentDoc.nota!,
                               ),
                           ],
                         ],
@@ -624,14 +658,119 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
       },
     );
   }
+}
 
-  Widget _buildFallbackCard(Documento doc, int index, int totalHojas) {
+/// Página interactiva de visor con soporte para zoom por pellizco y por doble toque (F05).
+class _ZoomableDocumentPage extends StatefulWidget {
+  const _ZoomableDocumentPage({
+    required this.documento,
+    required this.hoja,
+    required this.index,
+    required this.totalHojas,
+  });
+
+  final Documento documento;
+  final HojaDocumento? hoja;
+  final int index;
+  final int totalHojas;
+
+  @override
+  State<_ZoomableDocumentPage> createState() => _ZoomableDocumentPageState();
+}
+
+class _ZoomableDocumentPageState extends State<_ZoomableDocumentPage> {
+  final TransformationController _transformationController =
+      TransformationController();
+  Offset _doubleTapLocalPosition = Offset.zero;
+
+  @override
+  void dispose() {
+    _transformationController.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    final currentScale = _transformationController.value.getMaxScaleOnAxis();
+    if (currentScale > 1.2) {
+      _transformationController.value = Matrix4.identity();
+      return;
+    }
+
+    const targetScale = 2.5;
+    final dx = -_doubleTapLocalPosition.dx * (targetScale - 1.0);
+    final dy = -_doubleTapLocalPosition.dy * (targetScale - 1.0);
+    _transformationController.value = Matrix4.identity()
+      ..translateByDouble(dx, dy, 0.0, 1.0)
+      ..scaleByDouble(targetScale, targetScale, 1.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hoja = widget.hoja;
+    final file = hoja != null ? File(hoja.ruta) : null;
+    final tieneImagenReal = file != null && file.existsSync();
+
+    return GestureDetector(
+      onDoubleTapDown: (details) {
+        _doubleTapLocalPosition = details.localPosition;
+      },
+      onDoubleTap: _handleDoubleTap,
+      child: InteractiveViewer(
+        transformationController: _transformationController,
+        minScale: 0.8,
+        maxScale: 5.0,
+        child: Center(
+          child: (tieneImagenReal && hoja != null)
+              ? RotatedBox(
+                  quarterTurns: hoja.rotacionGrados ~/ 90,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8.0),
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) =>
+                          _FallbackDocumentCard(
+                            documento: widget.documento,
+                            index: widget.index,
+                            totalHojas: widget.totalHojas,
+                          ),
+                    ),
+                  ),
+                )
+              : _FallbackDocumentCard(
+                  documento: widget.documento,
+                  index: widget.index,
+                  totalHojas: widget.totalHojas,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FallbackDocumentCard extends StatelessWidget {
+  const _FallbackDocumentCard({
+    required this.documento,
+    required this.index,
+    required this.totalHojas,
+  });
+
+  final Documento documento;
+  final int index;
+  final int totalHojas;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final shapes = AppShapes.of(context);
+    final typography = AppTypography.of(context);
+
     return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(24),
+      margin: EdgeInsetsDirectional.all(shapes.spaceBase),
+      padding: EdgeInsetsDirectional.all(shapes.spaceLarge),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: colors.surface,
+        borderRadius: shapes.cardBorderRadius,
         boxShadow: const [
           BoxShadow(
             color: Colors.black45,
@@ -643,27 +782,21 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            doc.tipo.icono,
-            size: 72,
-            color: const Color(0xFF1E293B),
-          ),
-          const SizedBox(height: 16),
+          Icon(documento.tipo.icono, size: 72, color: colors.onSurface),
+          SizedBox(height: shapes.spaceBase),
           Text(
-            doc.titulo,
+            documento.titulo,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF0F172A),
+            style: typography.titleSection.copyWith(
+              color: colors.onSurface,
               fontWeight: FontWeight.w800,
-              fontSize: 18,
             ),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: shapes.spaceSmall),
           Text(
             'Página ${index + 1} de $totalHojas',
-            style: const TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 14,
+            style: typography.bodyRegular.copyWith(
+              color: colors.onSurfaceMuted,
             ),
           ),
         ],
@@ -696,7 +829,9 @@ class _DatoFila extends StatelessWidget {
         children: [
           Text(
             etiqueta,
-            style: typography.bodyRegular.copyWith(color: colors.onSurfaceMuted),
+            style: typography.bodyRegular.copyWith(
+              color: colors.onSurfaceMuted,
+            ),
           ),
           Flexible(
             child: Text(

@@ -4,6 +4,7 @@ import 'package:ferrodoc_app/core/demo/widgets/demo_mode_card.dart';
 import 'package:ferrodoc_app/features/actualizacion/presentation/widgets/actualizacion_card.dart';
 import 'package:ferrodoc_app/features/configuracion/data/configuracion_provider.dart';
 import 'package:ferrodoc_app/features/configuracion/domain/models/configuracion_negocio.dart';
+import 'package:ferrodoc_app/features/configuracion/domain/services/logo_picker_service.dart';
 import 'package:ferrodoc_app/features/configuracion/presentation/widgets/comprobante_mini_preview.dart';
 import 'package:ferrodoc_app/features/configuracion/presentation/widgets/metodos_pago_config_section.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
@@ -123,6 +124,17 @@ class _ConfiguracionNegocioScreenState
     Navigator.of(context).pop();
   }
 
+  Future<void> _seleccionarLogo(LogoSource source) async {
+    final picker = ref.read(logoPickerServiceProvider);
+    final nuevaRuta = await picker.seleccionarYGuardarLogo(source);
+    if (!mounted || nuevaRuta == null) return;
+
+    setState(() {
+      _logoPath = nuevaRuta;
+      _hasChanges = true;
+    });
+  }
+
   void _mostrarOpcionesLogo() {
     showModalBottomSheet<void>(
       context: context,
@@ -134,10 +146,7 @@ class _ConfiguracionNegocioScreenState
               title: const Text('Tomar foto'),
               onTap: () {
                 Navigator.of(ctx).pop();
-                setState(() {
-                  _logoPath = 'camera_logo.png';
-                  _hasChanges = true;
-                });
+                _seleccionarLogo(LogoSource.camera);
               },
             ),
             ListTile(
@@ -145,10 +154,7 @@ class _ConfiguracionNegocioScreenState
               title: const Text('Elegir de la galería'),
               onTap: () {
                 Navigator.of(ctx).pop();
-                setState(() {
-                  _logoPath = 'gallery_logo.png';
-                  _hasChanges = true;
-                });
+                _seleccionarLogo(LogoSource.gallery);
               },
             ),
             if (_logoPath != null)
@@ -286,6 +292,7 @@ class _ConfiguracionNegocioScreenState
                   telefono: _telefonoCtrl.text,
                   mensajePie: _mensajePieCtrl.text,
                   hasLogo: _logoPath != null,
+                  logoPath: _logoPath,
                 ),
 
                 SizedBox(height: shapes.spaceLarge),

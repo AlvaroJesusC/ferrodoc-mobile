@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ferrodoc_app/features/catalogo/domain/services/catalogo_file_service.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
 
-/// Diálogo interactivo para importar catálogo desde un archivo o texto CSV (P09).
+/// Diálogo interactivo para importar catálogo desde un archivo CSV del dispositivo o texto (P09).
 ///
 /// Cumple rigurosamente con los textos y flujos de P09:
+/// - Selector real de archivos CSV del teléfono.
 /// - "Se encontraron X productos. ¿Importar?" con botón Importar.
 /// - Barra de progreso durante la importación.
 /// - "X productos importados" al finalizar.
 /// - "El archivo no tiene el formato esperado" con botón "Ver ejemplo".
-class CsvImportDialog extends StatefulWidget {
+class CsvImportDialog extends ConsumerStatefulWidget {
   const CsvImportDialog({
     required this.onImport,
     super.key,
@@ -19,12 +22,13 @@ class CsvImportDialog extends StatefulWidget {
   final Future<int> Function(String csvContent) onImport;
 
   @override
-  State<CsvImportDialog> createState() => _CsvImportDialogState();
+  ConsumerState<CsvImportDialog> createState() => _CsvImportDialogState();
 }
 
-class _CsvImportDialogState extends State<CsvImportDialog> {
+class _CsvImportDialogState extends ConsumerState<CsvImportDialog> {
   final TextEditingController _csvController = TextEditingController();
   bool _isLoading = false;
+  String? _selectedFileName;
   String? _errorMessage;
   int? _previewCount;
   bool _showExample = false;
@@ -47,6 +51,18 @@ Pintura Látex Blanco,35.00,Pintura,PIN-02''';
   void dispose() {
     _csvController.dispose();
     super.dispose();
+  }
+
+  Future<void> _seleccionarArchivoCsv() async {
+    final fileService = ref.read(catalogoFileServiceProvider);
+    final picked = await fileService.seleccionarArchivoCsv();
+    if (!mounted || picked == null) return;
+
+    setState(() {
+      _selectedFileName = picked.fileName;
+      _csvController.text = picked.content;
+    });
+    _analizarContenido();
   }
 
   void _analizarContenido() {
@@ -169,14 +185,39 @@ Pintura Látex Blanco,35.00,Pintura,PIN-02''';
               SizedBox(height: shapes.spaceMedium),
 
               Text(
-                'Pega el contenido CSV o carga datos de ejemplo para importar productos en lote:',
+                'Elige un archivo CSV de tu teléfono o pega el contenido para importar productos en lote:',
                 style: typography.bodyRegular.copyWith(
                   color: colors.onSurfaceMuted,
                 ),
               ),
               SizedBox(height: shapes.spaceMedium),
 
-              // Campo de texto para pegar CSV
+              // Botón principal para abrir el selector real de archivos del teléfono
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _seleccionarArchivoCsv,
+                  icon: Icon(Icons.folder_open_outlined, color: colors.primary),
+                  label: Text(
+                    _selectedFileName != null
+                        ? 'Archivo: $_selectedFileName'
+                        : 'Elegir archivo CSV',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.onSurface,
+                    side: BorderSide(color: colors.primary),
+                    padding: EdgeInsetsDirectional.symmetric(
+                      vertical: shapes.spaceMedium,
+                      horizontal: shapes.spaceMedium,
+                    ),
+                    shape: shapes.mediumShape(),
+                  ),
+                ),
+              ),
+              SizedBox(height: shapes.spaceMedium),
+
+              // Campo de texto editable / para pegar CSV
               TextField(
                 controller: _csvController,
                 maxLines: 5,
@@ -207,12 +248,13 @@ Pintura Látex Blanco,35.00,Pintura,PIN-02''';
 
               SizedBox(height: shapes.spaceSmall),
 
-              // Botones de ayuda: Cargar plantilla de prueba
+              // Botones de ayuda: Cargar plantilla de prueba / Ver ejemplo
               Wrap(
                 spacing: shapes.spaceSmall,
                 children: [
                   TextButton.icon(
                     onPressed: () {
+                      _selectedFileName = null;
                       _csvController.text = _sampleCsvData;
                       _analizarContenido();
                     },

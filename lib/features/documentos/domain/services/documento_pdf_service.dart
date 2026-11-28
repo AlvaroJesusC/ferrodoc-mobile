@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:ferrodoc_app/features/documentos/domain/models/documento.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/document_image_processor.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/document_storage_service.dart';
 
 /// Contrato para la generación física de documentos PDF multipágina (F01, F05, F06).
@@ -25,9 +27,11 @@ abstract interface class DocumentoPdfService {
 class MultiPageDocumentoPdfService implements DocumentoPdfService {
   const MultiPageDocumentoPdfService({
     required this.storageService,
+    this.imageProcessor = const IsolateDocumentImageProcessor(),
   });
 
   final DocumentStorageService storageService;
+  final DocumentImageProcessor imageProcessor;
 
   @override
   Future<Uint8List> generarPdfBytes(Documento documento) async {
@@ -37,11 +41,9 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
       creator: 'Ferrodoc App',
     );
 
-    final isTest = Platform.environment.containsKey('FLUTTER_TEST');
     final tituloLimpio = documento.titulo.replaceAll('–', '-');
 
     if (documento.hojas.isEmpty) {
-      // Si no tiene hojas, crea una carátula con la metadata del documento
       pdf.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.a4,
@@ -75,26 +77,38 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
       return pdf.save();
     }
 
-    // Procesa cada hoja del documento
     for (int i = 0; i < documento.hojas.length; i++) {
       final hoja = documento.hojas[i];
       final file = File(hoja.ruta);
 
       Uint8List? imageBytes;
-      if (!isTest && file.existsSync()) {
+      if (file.existsSync()) {
         try {
           final read = await file.readAsBytes();
           if (read.length > 100) {
-            imageBytes = read;
+            // Si la hoja proviene de una captura antigua que solo guardó rotación como metadato,
+            // rotamos los píxeles reales en Isolate para que el PDF siempre salga derecho.
+            imageBytes = (hoja.rotacionGrados % 360 != 0)
+                ? await imageProcessor.rotarImagenBytes(
+                    read,
+                    hoja.rotacionGrados,
+                  )
+                : read;
           }
         } catch (_) {}
       }
 
-      final isLandscape =
+      var isLandscape =
           hoja.rotacionGrados == 90 || hoja.rotacionGrados == 270;
-      final pageFormat = isLandscape
-          ? PdfPageFormat.a4.landscape
-          : PdfPageFormat.a4;
+      if (imageBytes != null && imageBytes.isNotEmpty) {
+        final decodedSize = img.findDecoderForData(imageBytes)?.startDecode(imageBytes);
+        if (decodedSize != null && decodedSize.width > 0 && decodedSize.height > 0) {
+          isLandscape = decodedSize.width > decodedSize.height;
+        }
+      }
+
+      final pageFormat =
+          isLandscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4;
 
       if (imageBytes != null && imageBytes.isNotEmpty) {
         try {
@@ -108,7 +122,6 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
                 return pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
-                    // Encabezado sutil
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
@@ -129,7 +142,6 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
                       ],
                     ),
                     pw.SizedBox(height: 8),
-                    // Imagen escaneada centrada y contenida en la página
                     pw.Expanded(
                       child: pw.Center(
                         child: pw.Image(
@@ -147,7 +159,7 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
         } catch (_) {}
       }
 
-      // Fallback cuando la imagen no está en disco o en modo prueba
+      // Fallback cuando la imagen no está en disco o es archivo placeholder
       pdf.addPage(
         pw.Page(
           pageFormat: pageFormat,
@@ -196,5 +208,9 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
 /// Provider para el servicio de compilación PDF de documentos escaneados.
 final documentoPdfServiceProvider = Provider<DocumentoPdfService>((ref) {
   final storageService = ref.watch(documentStorageServiceProvider);
-  return MultiPageDocumentoPdfService(storageService: storageService);
+  final imageProcessor = ref.watch(documentImageProcessorProvider);
+  return MultiPageDocumentoPdfService(
+    storageService: storageService,
+    imageProcessor: imageProcessor,
+  );
 });

@@ -167,7 +167,7 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
       final monto = double.tryParse(_montoController.text.trim());
       final docId = 'doc_${ahora.millisecondsSinceEpoch}';
 
-      // Persiste cada hoja capturada físicamente en el directorio documentos_aym/
+      // Procesa (recorte/perspectiva + rotación real en Isolate) y persiste cada hoja en documentos_aym/
       final hojasPersistidas = <HojaDocumento>[];
       for (int i = 0; i < widget.hojas.length; i++) {
         final hoja = widget.hojas[i];
@@ -175,8 +175,18 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
           documentoId: docId,
           hojaIndex: i,
           rutaOrigen: hoja.ruta,
+          rotacionGrados: hoja.rotacionGrados,
+          cropQuad: hoja.cropQuad,
         );
-        hojasPersistidas.add(hoja.copyWith(ruta: rutaPersistida));
+        // Los píxeles del archivo persistido ya quedan recortados y derechos (rotación 0)
+        final fueProcesadoReal = File(hoja.ruta).existsSync();
+        hojasPersistidas.add(
+          hoja.copyWith(
+            ruta: rutaPersistida,
+            rotacionGrados: fueProcesadoReal ? 0 : hoja.rotacionGrados,
+            clearCropQuad: true,
+          ),
+        );
       }
 
       final doc = Documento(
@@ -227,7 +237,8 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
           ),
         );
       }
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('Error al guardar documento: $e\n$st');
       if (mounted) {
         setState(() {
           _isSaving = false;

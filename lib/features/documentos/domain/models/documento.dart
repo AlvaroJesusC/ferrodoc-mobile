@@ -55,10 +55,14 @@ class Documento {
     TipoDocumento? tipo,
     List<HojaDocumento>? hojas,
     String? proveedor,
+    bool clearProveedor = false,
     String? numeroComprobante,
+    bool clearNumeroComprobante = false,
     DateTime? fechaComprobante,
     double? monto,
+    bool clearMonto = false,
     String? nota,
+    bool clearNota = false,
     DateTime? creadoEn,
     DateTime? actualizadoEn,
   }) {
@@ -67,11 +71,13 @@ class Documento {
       titulo: titulo ?? this.titulo,
       tipo: tipo ?? this.tipo,
       hojas: hojas ?? this.hojas,
-      proveedor: proveedor ?? this.proveedor,
-      numeroComprobante: numeroComprobante ?? this.numeroComprobante,
+      proveedor: clearProveedor ? null : (proveedor ?? this.proveedor),
+      numeroComprobante: clearNumeroComprobante
+          ? null
+          : (numeroComprobante ?? this.numeroComprobante),
       fechaComprobante: fechaComprobante ?? this.fechaComprobante,
-      monto: monto ?? this.monto,
-      nota: nota ?? this.nota,
+      monto: clearMonto ? null : (monto ?? this.monto),
+      nota: clearNota ? null : (nota ?? this.nota),
       creadoEn: creadoEn ?? this.creadoEn,
       actualizadoEn: actualizadoEn ?? this.actualizadoEn,
     );

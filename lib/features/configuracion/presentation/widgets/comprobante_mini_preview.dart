@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
@@ -6,7 +7,7 @@ import 'package:ferrodoc_app/theme/app_typography.dart';
 /// Tarjeta de vista previa en tiempo real del comprobante de venta (P23 / F20).
 ///
 /// Refleja de inmediato los cambios introducidos en el formulario
-/// de configuración (nombre, RUC, dirección, teléfono y mensaje de pie).
+/// de configuración (nombre, RUC, dirección, teléfono, logo y mensaje de pie).
 class ComprobanteMiniPreview extends StatelessWidget {
   const ComprobanteMiniPreview({
     required this.nombre,
@@ -15,6 +16,7 @@ class ComprobanteMiniPreview extends StatelessWidget {
     required this.telefono,
     required this.mensajePie,
     this.hasLogo = false,
+    this.logoPath,
     super.key,
   });
 
@@ -24,6 +26,7 @@ class ComprobanteMiniPreview extends StatelessWidget {
   final String telefono;
   final String mensajePie;
   final bool hasLogo;
+  final String? logoPath;
 
   @override
   Widget build(BuildContext context) {
@@ -77,11 +80,28 @@ class ComprobanteMiniPreview extends StatelessWidget {
             child: Column(
               children: [
                 if (hasLogo) ...[
-                  Icon(
-                    Icons.storefront_rounded,
-                    size: shapes.spaceXLarge * 1.5,
-                    color: colors.primary,
-                  ),
+                  if (logoPath != null && File(logoPath!).existsSync())
+                    ClipRRect(
+                      borderRadius: shapes.smallBorderRadius,
+                      child: Image.file(
+                        File(logoPath!),
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                        cacheWidth: 168,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.storefront_rounded,
+                          size: shapes.spaceXLarge * 1.5,
+                          color: colors.primary,
+                        ),
+                      ),
+                    )
+                  else
+                    Icon(
+                      Icons.storefront_rounded,
+                      size: shapes.spaceXLarge * 1.5,
+                      color: colors.primary,
+                    ),
                   SizedBox(height: shapes.spaceSmall),
                 ],
                 Text(

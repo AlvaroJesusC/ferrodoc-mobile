@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="comprobantes_cache" path="comprobantes/"/>
+    <files-path name="documentos_files" path="documentos_aym/"/>
+    <cache-path name="respaldos_cache" path="respaldos_aym/"/>
+</paths>

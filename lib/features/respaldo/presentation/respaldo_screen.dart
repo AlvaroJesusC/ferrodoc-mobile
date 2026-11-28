@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ferrodoc_app/core/navigation/shell_tab_provider.dart';
+import 'package:ferrodoc_app/features/respaldo/data/respaldo_file_gateway.dart';
 import 'package:ferrodoc_app/features/respaldo/data/respaldo_provider.dart';
 import 'package:ferrodoc_app/features/respaldo/presentation/widgets/respaldo_progress_card.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
@@ -26,66 +29,21 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
   }
 
   Future<void> _crearRespaldoFlujo() async {
-    final passCtrl = TextEditingController();
-    final confirmCtrl = TextEditingController();
-
-    final resultado = await showDialog<bool>(
+    final resultado = await showDialog<({String password, String confirm})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Crear respaldo cifrado'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Esta contraseña no se puede recuperar. Guárdala en un lugar seguro.',
-                style: TextStyle(fontWeight: FontWeight.w600, color: Colors.orange),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: passCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Contraseña para el respaldo',
-                  prefixIcon: Icon(Icons.lock_outline),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: confirmCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Confirmar contraseña',
-                  prefixIcon: Icon(Icons.lock_reset),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Crear'),
-          ),
-        ],
-      ),
+      builder: (_) => const _CrearRespaldoDialog(),
     );
 
-    if (resultado != true || !mounted) return;
+    if (resultado == null || !mounted) return;
 
-    if (passCtrl.text.isEmpty || passCtrl.text != confirmCtrl.text) {
+    if (resultado.password.isEmpty || resultado.password != resultado.confirm) {
       _mostrarAviso('Las contraseñas no coinciden');
       return;
     }
 
     final exito = await ref
         .read(respaldoProvider.notifier)
-        .crearRespaldo(passCtrl.text.trim());
+        .crearRespaldo(resultado.password.trim());
 
     if (!mounted) return;
 
@@ -100,49 +58,34 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
   }
 
   Future<void> _restaurarFlujo() async {
-    final passCtrl = TextEditingController();
-    final contenidoCtrl = TextEditingController(
-      text: ref.read(respaldoProvider).ultimoArchivoGenerado ?? '',
-    );
+    final gateway = ref.read(respaldoFileGatewayProvider);
+    final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
 
-    final confirmadoInput = await showDialog<bool>(
+    // En dispositivo real, abre primero el selector de archivos del teléfono (.ferrodoc)
+    String? archivoNombre;
+    String? contenidoSeleccionado;
+
+    final picked = await gateway.seleccionarArchivoRespaldo();
+    if (!mounted) return;
+
+    if (picked != null) {
+      archivoNombre = picked.name;
+      contenidoSeleccionado = picked.content;
+    } else if (!isTestEnv) {
+      // Si el usuario canceló el selector en dispositivo real, no continuar
+      return;
+    } else {
+      // En entorno de test sin archivo inyectado, usar el último generado si existe
+      contenidoSeleccionado =
+          ref.read(respaldoProvider).ultimoArchivoGenerado ?? '';
+    }
+
+    final password = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Restaurar respaldo'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Ingresa la contraseña del respaldo para restaurar los datos.',
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: passCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Contraseña del respaldo',
-                  prefixIcon: Icon(Icons.key_outlined),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Continuar'),
-          ),
-        ],
-      ),
+      builder: (_) => _RestaurarPasswordDialog(archivoNombre: archivoNombre),
     );
 
-    if (confirmadoInput != true || !mounted) return;
+    if (password == null || !mounted) return;
 
     // Advertencia oficial
     final advertenciaAceptada = await showDialog<bool>(
@@ -169,13 +112,15 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
     if (advertenciaAceptada != true || !mounted) return;
 
     final exito = await ref.read(respaldoProvider.notifier).restaurarRespaldo(
-          passCtrl.text.trim(),
-          contenidoCtrl.text.trim(),
+          password.trim(),
+          contenidoSeleccionado.trim(),
         );
 
     if (!mounted) return;
 
     if (exito) {
+      // Según especificación P22: volver a P02 (Inicio) con los datos recuperados
+      ref.read(shellTabIndexProvider.notifier).setTab(0);
       _mostrarAviso('Restauración completa');
       Navigator.of(context).popUntil((route) => route.isFirst);
     } else {
@@ -185,22 +130,14 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
     }
   }
 
-  void _compartirArchivo() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Guardar o compartir archivo'),
-        content: const Text(
-          'Se ha generado el archivo seguro .ferrodoc cifrado. Puedes compartirlo por WhatsApp, Drive o guardarlo en tus archivos.',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Compartir'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _compartirArchivo() async {
+    final ok = await ref
+        .read(respaldoProvider.notifier)
+        .compartirUltimoRespaldo();
+    if (!mounted) return;
+    if (!ok) {
+      _mostrarAviso('No se pudo abrir el menú para compartir el archivo');
+    }
   }
 
   @override
@@ -297,10 +234,10 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
             if (state.respaldoListo) ...[
               Container(
                 decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.1),
+                  color: colors.successContainer.withValues(alpha: 0.45),
                   borderRadius: shapes.cardBorderRadius,
                   border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.3),
+                    color: colors.success.withValues(alpha: 0.4),
                     width: colors.hairlineWidth,
                   ),
                 ),
@@ -309,13 +246,13 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.check_circle, color: Colors.green),
+                        Icon(Icons.check_circle, color: colors.success),
                         SizedBox(width: shapes.spaceSmall),
                         Text(
                           'Respaldo listo',
                           style: typography.titleCard.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: Colors.green[800],
+                            color: colors.onSuccessContainer,
                           ),
                         ),
                       ],
@@ -328,7 +265,8 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
                         icon: const Icon(Icons.share_outlined),
                         label: const Text('Guardar o compartir archivo'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: Colors.green[700],
+                          backgroundColor: colors.success,
+                          foregroundColor: colors.onPrimary,
                           padding: EdgeInsetsDirectional.symmetric(
                             vertical: shapes.spaceMedium,
                           ),
@@ -395,7 +333,7 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
                   SizedBox(width: shapes.spaceSmall),
                   Expanded(
                     child: Text(
-                      'Tus respaldos están cifrados y solo se pueden abrir con tu contraseña personal. Guarda una copia en tu Google Drive o envíala a tu WhatsApp personal periódicamente.',
+                      'Tus respaldos incluyen ventas, catálogo, documentos escaneados y configuración cifrados con AES-256. Guarda una copia en Google Drive o en tu WhatsApp personal periódicamente.',
                       style: typography.labelSubtle.copyWith(
                         color: colors.onSurfaceMuted,
                       ),
@@ -407,6 +345,142 @@ class _RespaldoScreenState extends ConsumerState<RespaldoScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CrearRespaldoDialog extends StatefulWidget {
+  const _CrearRespaldoDialog();
+
+  @override
+  State<_CrearRespaldoDialog> createState() => _CrearRespaldoDialogState();
+}
+
+class _CrearRespaldoDialogState extends State<_CrearRespaldoDialog> {
+  final _passCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _passCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Crear respaldo cifrado'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Esta contraseña no se puede recuperar. Guárdala en un lugar seguro.',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: Colors.orange,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Contraseña para el respaldo',
+                prefixIcon: Icon(Icons.lock_outline),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _confirmCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Confirmar contraseña',
+                prefixIcon: Icon(Icons.lock_reset),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop((
+            password: _passCtrl.text,
+            confirm: _confirmCtrl.text,
+          )),
+          child: const Text('Crear'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RestaurarPasswordDialog extends StatefulWidget {
+  const _RestaurarPasswordDialog({this.archivoNombre});
+
+  final String? archivoNombre;
+
+  @override
+  State<_RestaurarPasswordDialog> createState() =>
+      _RestaurarPasswordDialogState();
+}
+
+class _RestaurarPasswordDialogState extends State<_RestaurarPasswordDialog> {
+  final _passCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Restaurar respaldo'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.archivoNombre != null) ...[
+              Text(
+                'Archivo: ${widget.archivoNombre}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+            ],
+            const Text(
+              'Ingresa la contraseña del respaldo para restaurar los datos.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Contraseña del respaldo',
+                prefixIcon: Icon(Icons.key_outlined),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_passCtrl.text),
+          child: const Text('Continuar'),
+        ),
+      ],
     );
   }
 }

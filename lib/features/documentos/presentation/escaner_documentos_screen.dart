@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,8 +11,9 @@ import 'package:ferrodoc_app/features/documentos/presentation/widgets/scanner_ov
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
+import 'package:ferrodoc_app/theme/primitives.dart';
 
-/// Pantalla P05: Escáner de documentos con cámara y recorte multipágina (F01).
+/// Pantalla P05: Escáner de documentos con cámara, recorte interactivo y multipágina (F01).
 class EscanerDocumentosScreen extends ConsumerStatefulWidget {
   const EscanerDocumentosScreen({super.key});
 
@@ -20,13 +23,39 @@ class EscanerDocumentosScreen extends ConsumerStatefulWidget {
 }
 
 class _EscanerDocumentosScreenState
-    extends ConsumerState<EscanerDocumentosScreen> {
+    extends ConsumerState<EscanerDocumentosScreen>
+    with WidgetsBindingObserver {
+  CameraService? _cameraService;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _cameraService = ref.read(cameraServiceProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(scannerNotifierProvider.notifier).inicializarCamara();
+      if (!mounted) return;
+      unawaited(ref.read(scannerNotifierProvider.notifier).inicializarCamara());
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_cameraService?.dispose());
+    }
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        ref
+            .read(scannerNotifierProvider.notifier)
+            .recheckPermissionAfterResume(),
+      );
+    }
   }
 
   Future<bool> _confirmarDescarte() async {
@@ -64,7 +93,10 @@ class _EscanerDocumentosScreenState
               onPressed: () => Navigator.of(context).pop(false),
               child: Text(
                 'Seguir escaneando',
-                style: TextStyle(color: colors.primary, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             FilledButton(
@@ -131,9 +163,10 @@ class _EscanerDocumentosScreenState
                 ),
                 SizedBox(height: shapes.spaceLarge),
                 FilledButton(
-                  onPressed: () {
-                    // Simular apertura de ajustes o reintento de permiso
-                    notifier.setPermission(granted: true);
+                  onPressed: () async {
+                    await notifier.abrirAjustes();
+                    if (!context.mounted) return;
+                    await notifier.recheckPermissionAfterResume();
                   },
                   style: FilledButton.styleFrom(
                     backgroundColor: colors.primary,
@@ -191,6 +224,18 @@ class _EscanerDocumentosScreenState
             ),
           ),
           actions: [
+            if (scannerState.isReviewingCrop &&
+                !scannerState.cropActual.isFullFrame)
+              TextButton(
+                onPressed: notifier.restablecerCrop,
+                child: const Text(
+                  'Sin recorte',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             IconButton(
               icon: Icon(
                 scannerState.flashActive ? Icons.flash_on : Icons.flash_off,
@@ -203,22 +248,74 @@ class _EscanerDocumentosScreenState
         body: Column(
           children: [
             // Sugerencia de poca luz si está activa
-            if (scannerState.isLowLight && !scannerState.flashActive)
+            if (scannerState.isLowLight &&
+                !scannerState.flashActive &&
+                !scannerState.isReviewingCrop)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-                color: Colors.amber.shade900,
+                padding: EdgeInsetsDirectional.symmetric(
+                  vertical: shapes.spaceSmall,
+                  horizontal: shapes.spaceBase,
+                ),
+                color: colors.backupButton,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.lightbulb_outline, color: Colors.white, size: 18),
-                    const SizedBox(width: 8),
+                    const Icon(
+                      Icons.lightbulb_outline,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                    SizedBox(width: shapes.spaceSmall),
                     Flexible(
                       child: Text(
                         'Hay poca luz. Prueba con el flash',
                         style: typography.labelSubtle.copyWith(
                           color: Colors.white,
                           fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            // Aviso de error de captura / cámara (sin fallback silencioso)
+            if (scannerState.errorMensaje != null)
+              Container(
+                width: double.infinity,
+                padding: EdgeInsetsDirectional.symmetric(
+                  vertical: shapes.spaceSmall,
+                  horizontal: shapes.spaceBase,
+                ),
+                color: colors.error,
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                    SizedBox(width: shapes.spaceSmall),
+                    Expanded(
+                      child: Text(
+                        scannerState.errorMensaje!,
+                        style: typography.labelSubtle.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        notifier.limpiarError();
+                        unawaited(notifier.inicializarCamara());
+                      },
+                      child: const Text(
+                        'Reintentar',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
@@ -233,6 +330,8 @@ class _EscanerDocumentosScreenState
                     ? ScannerOverlayCropper(
                         rotacionGrados: scannerState.rotacionActual,
                         imagenRuta: scannerState.hojaEnEdicionRuta,
+                        cropQuad: scannerState.cropActual,
+                        onCropChanged: notifier.actualizarCrop,
                       )
                     : _CameraViewfinder(
                         numeroHoja: scannerState.numeroHojas + 1,
@@ -243,9 +342,11 @@ class _EscanerDocumentosScreenState
             // Panel inferior de controles
             Container(
               padding: EdgeInsetsDirectional.all(shapes.spaceBase),
-              decoration: const BoxDecoration(
-                color: Color(0xFF1E293B), // Dark slate surface
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              decoration: BoxDecoration(
+                color: Primitives.neutral800,
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(shapes.radiusLarge),
+                ),
               ),
               child: SafeArea(
                 top: false,
@@ -260,6 +361,7 @@ class _EscanerDocumentosScreenState
                       )
                     : _CaptureControls(
                         hojasCapturadas: scannerState.numeroHojas,
+                        isCapturing: scannerState.isCapturing,
                         onCapturar: () => notifier.capturarFoto(),
                         onContinuarSiHayHojas: scannerState.numeroHojas > 0
                             ? () {
@@ -284,15 +386,17 @@ class _CameraViewfinder extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final shapes = AppShapes.of(context);
+    final isInitialized = ref.watch(
+      scannerNotifierProvider.select((s) => s.isCameraInitialized),
+    );
     final cameraService = ref.watch(cameraServiceProvider);
-    final hasLiveCamera = cameraService.isAvailable &&
+    final hasLiveCamera = isInitialized &&
+        cameraService.isAvailable &&
         cameraService.isInitialized &&
         cameraService.controller != null &&
         cameraService.controller!.value.isInitialized;
 
-    // En dispositivos móviles (Android/iOS), el hardware reporta el sensor en orientación
-    // apaisada (width > height, ratio > 1.0). En modo vertical (portrait), la proporción
-    // visual de encuadre es 1 / rawRatio (típicamente 9/16 o 3/4).
     final double portraitRatio;
     if (hasLiveCamera) {
       final raw = cameraService.controller!.value.aspectRatio;
@@ -304,10 +408,10 @@ class _CameraViewfinder extends ConsumerWidget {
     return AspectRatio(
       aspectRatio: portraitRatio,
       child: Container(
-        margin: const EdgeInsets.all(16),
+        margin: EdgeInsetsDirectional.all(shapes.spaceBase),
         decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
-          borderRadius: BorderRadius.circular(16),
+          color: Primitives.neutral900,
+          borderRadius: shapes.cardBorderRadius,
           border: Border.all(color: Colors.white24, width: 2),
         ),
         clipBehavior: Clip.antiAlias,
@@ -319,17 +423,24 @@ class _CameraViewfinder extends ConsumerWidget {
               CameraPreview(cameraService.controller!),
               const _ScannerFramingOverlay(),
               Positioned(
-                top: 16,
+                top: shapes.spaceBase,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: EdgeInsetsDirectional.symmetric(
+                    horizontal: shapes.spaceMedium,
+                    vertical: shapes.spaceXSmall,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.65),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: shapes.pillBorderRadius,
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.document_scanner, size: 16, color: Colors.white),
+                      Icon(
+                        Icons.document_scanner,
+                        size: 16,
+                        color: Colors.white,
+                      ),
                       SizedBox(width: 6),
                       Text(
                         'Apunta al documento dentro del recuadro',
@@ -353,7 +464,7 @@ class _CameraViewfinder extends ConsumerWidget {
                       size: 72,
                       color: Colors.white38,
                     ),
-                    const SizedBox(height: 12),
+                    SizedBox(height: shapes.spaceMedium),
                     const Text(
                       'Apunta al documento dentro del recuadro',
                       textAlign: TextAlign.center,
@@ -363,7 +474,7 @@ class _CameraViewfinder extends ConsumerWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: shapes.spaceXSmall),
                     Text(
                       'El recorte se ajustará automáticamente',
                       style: TextStyle(
@@ -391,22 +502,18 @@ class _ScannerFramingOverlay extends StatelessWidget {
         padding: EdgeInsets.all(24.0),
         child: Stack(
           children: [
-            // Esquina superior izquierda ┌
             Align(
               alignment: Alignment.topLeft,
               child: _CornerBracket(isTop: true, isLeft: true),
             ),
-            // Esquina superior derecha ┐
             Align(
               alignment: Alignment.topRight,
               child: _CornerBracket(isTop: true, isLeft: false),
             ),
-            // Esquina inferior izquierda └
             Align(
               alignment: Alignment.bottomLeft,
               child: _CornerBracket(isTop: false, isLeft: true),
             ),
-            // Esquina inferior derecha ┘
             Align(
               alignment: Alignment.bottomRight,
               child: _CornerBracket(isTop: false, isLeft: false),
@@ -426,9 +533,9 @@ class _CornerBracket extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     const length = 28.0;
     const thickness = 3.5;
-    const color = Color(0xFFF97316); // Naranja primario de Ferretería AYM
 
     return SizedBox(
       width: length,
@@ -444,7 +551,7 @@ class _CornerBracket extends StatelessWidget {
               width: length,
               height: thickness,
               decoration: BoxDecoration(
-                color: color,
+                color: colors.primary,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -458,7 +565,7 @@ class _CornerBracket extends StatelessWidget {
               width: thickness,
               height: length,
               decoration: BoxDecoration(
-                color: color,
+                color: colors.primary,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -472,26 +579,33 @@ class _CornerBracket extends StatelessWidget {
 class _CaptureControls extends StatelessWidget {
   const _CaptureControls({
     required this.hojasCapturadas,
+    required this.isCapturing,
     required this.onCapturar,
     this.onContinuarSiHayHojas,
   });
 
   final int hojasCapturadas;
+  final bool isCapturing;
   final VoidCallback onCapturar;
   final VoidCallback? onContinuarSiHayHojas;
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final shapes = AppShapes.of(context);
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        // Indicador de hojas previas
         if (hojasCapturadas > 0)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: EdgeInsetsDirectional.symmetric(
+              horizontal: shapes.spaceMedium,
+              vertical: shapes.spaceXSmall,
+            ),
             decoration: BoxDecoration(
               color: Colors.white12,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: shapes.smallBorderRadius,
             ),
             child: Text(
               '$hojasCapturadas ${hojasCapturadas == 1 ? "hoja" : "hojas"}',
@@ -505,33 +619,44 @@ class _CaptureControls extends StatelessWidget {
           const SizedBox(width: 48),
 
         // Botón principal obturador
-        GestureDetector(
-          onTap: onCapturar,
-          child: Container(
-            width: 72,
-            height: 72,
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 4),
-            ),
+        Semantics(
+          button: true,
+          label: 'Capturar hoja',
+          child: GestureDetector(
+            onTap: isCapturing ? null : onCapturar,
             child: Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
+              width: 72,
+              height: 72,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 4),
               ),
+              child: isCapturing
+                  ? const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
             ),
           ),
         ),
 
-        // Botón continuar si ya hay hojas acumuladas
         if (onContinuarSiHayHojas != null)
           TextButton(
             onPressed: onContinuarSiHayHojas,
-            child: const Text(
+            child: Text(
               'Continuar',
               style: TextStyle(
-                color: Color(0xFFF97316),
+                color: colors.primary,
                 fontWeight: FontWeight.w800,
                 fontSize: 16,
               ),
@@ -557,6 +682,9 @@ class _ReviewControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final shapes = AppShapes.of(context);
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -568,7 +696,10 @@ class _ReviewControls extends StatelessWidget {
               icon: const Icon(Icons.rotate_right, color: Colors.white),
               label: const Text(
                 'Rotar',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: Colors.white24),
@@ -576,10 +707,16 @@ class _ReviewControls extends StatelessWidget {
             ),
             OutlinedButton.icon(
               onPressed: onAgregarOtraHoja,
-              icon: const Icon(Icons.add_photo_alternate_outlined, color: Colors.white),
+              icon: const Icon(
+                Icons.add_photo_alternate_outlined,
+                color: Colors.white,
+              ),
               label: const Text(
                 'Agregar otra hoja',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: Colors.white24),
@@ -587,16 +724,18 @@ class _ReviewControls extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: shapes.spaceMedium),
         SizedBox(
           width: double.infinity,
           height: 48,
           child: FilledButton(
             onPressed: onContinuar,
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFF97316),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+              shape: RoundedRectangleBorder(
+                borderRadius: shapes.smallBorderRadius,
+              ),
             ),
             child: const Text(
               'Continuar',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ferrodoc_app/core/time/clock_provider.dart';
@@ -7,26 +8,31 @@ import 'package:ferrodoc_app/features/catalogo/data/repositories/producto_reposi
 import 'package:ferrodoc_app/features/cierre_caja/data/cierre_caja_repository_provider.dart';
 import 'package:ferrodoc_app/features/configuracion/data/configuracion_provider.dart';
 import 'package:ferrodoc_app/features/documentos/data/repositories/documento_repository_provider.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/document_storage_service.dart';
+import 'package:ferrodoc_app/features/respaldo/data/respaldo_file_gateway.dart';
 import 'package:ferrodoc_app/features/respaldo/data/respaldo_service.dart';
 import 'package:ferrodoc_app/features/ventas/data/repositories/venta_repository_provider.dart';
 
-/// Provider del servicio de respaldo.
+/// Provider del servicio de respaldo cifrado.
 final respaldoServiceProvider = Provider<RespaldoService>((ref) {
   return RespaldoService(
     productoRepository: ref.watch(productoRepositoryProvider),
     ventaRepository: ref.watch(ventaRepositoryProvider),
     documentoRepository: ref.watch(documentoRepositoryProvider),
     cierreCajaRepository: ref.watch(cierreCajaRepositoryProvider),
+    documentStorageService: ref.watch(documentStorageServiceProvider),
   );
 });
 
 /// Estado de la pantalla y operaciones de respaldo (P22 / F19).
+@immutable
 class RespaldoUiState {
   const RespaldoUiState({
     this.ultimoRespaldo,
     this.estaProcesando = false,
     this.progreso = 0.0,
     this.ultimoArchivoGenerado,
+    this.ultimoArchivoPath,
     this.mensajeError,
     this.respaldoListo = false,
   });
@@ -35,6 +41,7 @@ class RespaldoUiState {
   final bool estaProcesando;
   final double progreso;
   final String? ultimoArchivoGenerado;
+  final String? ultimoArchivoPath;
   final String? mensajeError;
   final bool respaldoListo;
 
@@ -55,6 +62,7 @@ class RespaldoUiState {
     bool? estaProcesando,
     double? progreso,
     String? Function()? ultimoArchivoGenerado,
+    String? Function()? ultimoArchivoPath,
     String? Function()? mensajeError,
     bool? respaldoListo,
   }) {
@@ -66,6 +74,9 @@ class RespaldoUiState {
       ultimoArchivoGenerado: ultimoArchivoGenerado != null
           ? ultimoArchivoGenerado()
           : this.ultimoArchivoGenerado,
+      ultimoArchivoPath: ultimoArchivoPath != null
+          ? ultimoArchivoPath()
+          : this.ultimoArchivoPath,
       mensajeError:
           mensajeError != null ? mensajeError() : this.mensajeError,
       respaldoListo: respaldoListo ?? this.respaldoListo,
@@ -73,11 +84,12 @@ class RespaldoUiState {
   }
 }
 
-/// Notifier que gestiona la creación y restauración de respaldos (P22).
+/// Notifier que gestiona la creación, exportación física y restauración de respaldos (P22).
 class RespaldoNotifier extends Notifier<RespaldoUiState> {
   bool _cancelado = false;
   int _revision = 0;
   bool _cargado = false;
+  String? _archivoEnProgreso;
   Future<void>? _loadFuture;
   Future<void> _pendingSave = Future<void>.value();
 
@@ -86,6 +98,7 @@ class RespaldoNotifier extends Notifier<RespaldoUiState> {
     _cancelado = false;
     _revision = 0;
     _cargado = false;
+    _archivoEnProgreso = null;
     _loadFuture = null;
     _pendingSave = Future<void>.value();
     Future<void>.microtask(() {
@@ -120,6 +133,15 @@ class RespaldoNotifier extends Notifier<RespaldoUiState> {
 
   void cancelarProceso() {
     _cancelado = true;
+    final partialPath = _archivoEnProgreso;
+    _archivoEnProgreso = null;
+    if (partialPath != null) {
+      unawaited(
+        ref
+            .read(respaldoFileGatewayProvider)
+            .eliminarArchivoTemporal(partialPath),
+      );
+    }
     state = state.copyWith(
       estaProcesando: false,
       progreso: 0.0,
@@ -128,49 +150,95 @@ class RespaldoNotifier extends Notifier<RespaldoUiState> {
     );
   }
 
+  bool _esErrorEspacioInsuficiente(Object e) {
+    if (e is FileSystemException) {
+      final msg = '${e.message} ${e.osError?.message ?? ''}'.toLowerCase();
+      final code = e.osError?.errorCode;
+      return code == 28 ||
+          code == 112 ||
+          msg.contains('no space') ||
+          msg.contains('enospc') ||
+          msg.contains('espacio');
+    }
+    return false;
+  }
+
   Future<bool> crearRespaldo(String password) async {
     _cancelado = false;
+    _archivoEnProgreso = null;
     state = state.copyWith(
       estaProcesando: true,
-      progreso: 0.1,
+      progreso: 0.15,
       mensajeError: () => null,
       respaldoListo: false,
     );
 
     final service = ref.read(respaldoServiceProvider);
+    final fileGateway = ref.read(respaldoFileGatewayProvider);
     final config = ref.read(configuracionProvider);
 
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_cancelado) return false;
+      state = state.copyWith(progreso: 0.45);
+
+      final jsonRespaldo = await service.exportarDatosCifrados(
+        password,
+        config,
+        isCancelled: () => _cancelado,
+      );
       if (_cancelado) return false;
 
-      state = state.copyWith(progreso: 0.5);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (_cancelado) return false;
-
-      final jsonRespaldo = await service.exportarDatosCifrados(password, config);
-      if (_cancelado) return false;
+      state = state.copyWith(progreso: 0.8);
 
       final now = ref.read(appClockProvider)();
+      final stamp =
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+      final fileName = 'respaldo_ferreteria_aym_$stamp.ferrodoc';
+
+      final savedPath = await fileGateway.escribirArchivoRespaldo(
+        fileName: fileName,
+        contenido: jsonRespaldo,
+      );
+      _archivoEnProgreso = savedPath;
+
+      if (_cancelado) {
+        await fileGateway.eliminarArchivoTemporal(savedPath);
+        _archivoEnProgreso = null;
+        return false;
+      }
+
+      _archivoEnProgreso = null;
       _revision++;
       state = state.copyWith(
         estaProcesando: false,
         progreso: 1.0,
         ultimoRespaldo: () => now,
         ultimoArchivoGenerado: () => jsonRespaldo,
+        ultimoArchivoPath: () => savedPath,
         respaldoListo: true,
       );
       _persistirUltimoRespaldo(now);
       return true;
     } catch (e) {
+      if (_cancelado) return false;
+      final mensaje = _esErrorEspacioInsuficiente(e)
+          ? 'No hay espacio suficiente para crear el respaldo'
+          : 'No se pudo crear el respaldo';
       state = state.copyWith(
         estaProcesando: false,
         progreso: 0.0,
-        mensajeError: () => 'No se pudo crear el respaldo',
+        mensajeError: () => mensaje,
         respaldoListo: false,
       );
       return false;
     }
+  }
+
+  /// Comparte el archivo físico `.ferrodoc` mediante el menú nativo del sistema.
+  Future<bool> compartirUltimoRespaldo() async {
+    final path = state.ultimoArchivoPath;
+    if (path == null || path.isEmpty) return false;
+    return ref.read(respaldoFileGatewayProvider).compartirArchivoRespaldo(path);
   }
 
   void _persistirUltimoRespaldo(DateTime fecha) {
@@ -194,20 +262,22 @@ class RespaldoNotifier extends Notifier<RespaldoUiState> {
     _cancelado = false;
     state = state.copyWith(
       estaProcesando: true,
-      progreso: 0.2,
+      progreso: 0.25,
       mensajeError: () => null,
     );
 
     final service = ref.read(respaldoServiceProvider);
 
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
       if (_cancelado) return false;
-
-      state = state.copyWith(progreso: 0.7);
+      state = state.copyWith(progreso: 0.65);
 
       final nuevaConfig = await service.restaurarDatos(password, contenido);
-      ref.read(configuracionProvider.notifier).actualizarConfiguracion(nuevaConfig);
+      if (_cancelado) return false;
+
+      ref
+          .read(configuracionProvider.notifier)
+          .actualizarConfiguracion(nuevaConfig);
 
       state = state.copyWith(
         estaProcesando: false,

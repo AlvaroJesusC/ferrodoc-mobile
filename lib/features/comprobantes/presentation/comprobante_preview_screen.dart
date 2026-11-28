@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
@@ -180,10 +180,25 @@ class _ComprobantePreviewScreenState
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Cabecera: Ferretería AYM y RUC
+                          // Cabecera: Logo (si existe), Ferretería AYM y RUC
                           Center(
                             child: Column(
                               children: [
+                                if (config.logoPath != null &&
+                                    config.logoPath!.isNotEmpty &&
+                                    File(config.logoPath!).existsSync()) ...[
+                                  ClipRRect(
+                                    borderRadius: shapes.smallBorderRadius,
+                                    child: Image.file(
+                                      File(config.logoPath!),
+                                      width: 64,
+                                      height: 64,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 192,
+                                    ),
+                                  ),
+                                  SizedBox(height: shapes.spaceSmall),
+                                ],
                                 Text(
                                   config.nombre,
                                   style: typography.titleHeader.copyWith(

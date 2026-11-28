@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.dart';
@@ -7,11 +8,7 @@ import 'package:ferrodoc_app/theme/app_typography.dart';
 
 /// Tarjeta táctil para visualizar un documento en la lista P04 o búsqueda P08.
 class DocumentoListCard extends StatelessWidget {
-  const DocumentoListCard({
-    required this.documento,
-    this.onTap,
-    super.key,
-  });
+  const DocumentoListCard({required this.documento, this.onTap, super.key});
 
   final Documento documento;
   final VoidCallback? onTap;
@@ -20,8 +17,14 @@ class DocumentoListCard extends StatelessWidget {
     return switch (tipo) {
       TipoDocumento.factura => (colors.docFacturaBg, colors.docFacturaText),
       TipoDocumento.guia => (colors.docGuiaBg, colors.docGuiaText),
-      TipoDocumento.garantia => (colors.successContainer, colors.onSuccessContainer),
-      TipoDocumento.contrato => (colors.primaryContainer, colors.onPrimaryContainer),
+      TipoDocumento.garantia => (
+        colors.successContainer,
+        colors.onSuccessContainer,
+      ),
+      TipoDocumento.contrato => (
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
       TipoDocumento.otro => (colors.scaffoldBackground, colors.onSurfaceMuted),
     };
   }
@@ -33,16 +36,18 @@ class DocumentoListCard extends StatelessWidget {
     final typography = AppTypography.of(context);
 
     final (badgeBg, badgeText) = _badgeColors(colors, documento.tipo);
+    final primeraHoja = documento.hojas.isNotEmpty
+        ? documento.hojas.first
+        : null;
+    final thumbnailFile = primeraHoja != null ? File(primeraHoja.ruta) : null;
+    final tieneMiniatura = thumbnailFile != null && thumbnailFile.existsSync();
 
     return Container(
       margin: EdgeInsetsDirectional.only(bottom: shapes.spaceSmall),
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: shapes.cardBorderRadius,
-        border: Border.all(
-          color: colors.hairline,
-          width: colors.hairlineWidth,
-        ),
+        border: Border.all(color: colors.hairline, width: colors.hairlineWidth),
       ),
       child: Material(
         color: Colors.transparent,
@@ -54,18 +59,32 @@ class DocumentoListCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Icono representativo del tipo de documento
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
+                // Miniatura real de la primera hoja escaneada o ícono representativo del tipo
+                ClipRRect(
+                  borderRadius: shapes.smallBorderRadius,
+                  child: Container(
+                    width: 48,
+                    height: 56,
                     color: badgeBg,
-                    borderRadius: shapes.smallBorderRadius,
-                  ),
-                  child: Icon(
-                    documento.tipo.icono,
-                    color: badgeText,
-                    size: 22,
+                    child: (tieneMiniatura && primeraHoja != null)
+                        ? RotatedBox(
+                            quarterTurns: primeraHoja.rotacionGrados ~/ 90,
+                            child: Image.file(
+                              thumbnailFile,
+                              fit: BoxFit.cover,
+                              cacheWidth: 144,
+                              errorBuilder: (_, _, _) => Icon(
+                                documento.tipo.icono,
+                                color: badgeText,
+                                size: 22,
+                              ),
+                            ),
+                          )
+                        : Icon(
+                            documento.tipo.icono,
+                            color: badgeText,
+                            size: 22,
+                          ),
                   ),
                 ),
                 SizedBox(width: shapes.spaceBase),

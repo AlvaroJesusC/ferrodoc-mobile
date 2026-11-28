@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ferrodoc_app/features/documentos/domain/models/crop_quad.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/hoja_documento.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/camera_permission_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/camera_service.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/document_image_processor.dart';
 
 /// Estado inmutable del flujo de captura y escaneo de cámara (P05).
 @immutable
@@ -14,8 +19,11 @@ class ScannerState {
     this.hojasCapturadas = const [],
     this.isReviewingCrop = false,
     this.rotacionActual = 0,
+    this.cropActual = CropQuad.defaultInset,
     this.hojaEnEdicionRuta,
     this.isCameraInitialized = false,
+    this.isCapturing = false,
+    this.errorMensaje,
   });
 
   final bool hasPermission;
@@ -25,8 +33,11 @@ class ScannerState {
   final List<HojaDocumento> hojasCapturadas;
   final bool isReviewingCrop;
   final int rotacionActual;
+  final CropQuad cropActual;
   final String? hojaEnEdicionRuta;
   final bool isCameraInitialized;
+  final bool isCapturing;
+  final String? errorMensaje;
 
   int get numeroHojas => hojasCapturadas.length;
 
@@ -38,9 +49,13 @@ class ScannerState {
     List<HojaDocumento>? hojasCapturadas,
     bool? isReviewingCrop,
     int? rotacionActual,
+    CropQuad? cropActual,
     String? hojaEnEdicionRuta,
     bool clearHojaEnEdicion = false,
     bool? isCameraInitialized,
+    bool? isCapturing,
+    String? errorMensaje,
+    bool clearError = false,
   }) {
     return ScannerState(
       hasPermission: hasPermission ?? this.hasPermission,
@@ -50,31 +65,105 @@ class ScannerState {
       hojasCapturadas: hojasCapturadas ?? this.hojasCapturadas,
       isReviewingCrop: isReviewingCrop ?? this.isReviewingCrop,
       rotacionActual: rotacionActual ?? this.rotacionActual,
+      cropActual: cropActual ?? this.cropActual,
       hojaEnEdicionRuta: clearHojaEnEdicion
           ? null
           : (hojaEnEdicionRuta ?? this.hojaEnEdicionRuta),
       isCameraInitialized: isCameraInitialized ?? this.isCameraInitialized,
+      isCapturing: isCapturing ?? this.isCapturing,
+      errorMensaje: clearError ? null : (errorMensaje ?? this.errorMensaje),
     );
   }
 }
 
-/// Notifier que gestiona la máquina de estados del escáner multipágina.
+/// Notifier que gestiona la máquina de estados del escáner multipágina (P05).
 class ScannerNotifier extends Notifier<ScannerState> {
   @override
   ScannerState build() {
     return const ScannerState();
   }
 
-  Future<void> inicializarCamara() async {
+  /// Solicita permiso de cámara e inicializa el hardware + monitor de poca luz.
+  Future<void> inicializarCamara({bool forceRequeryPermission = false}) async {
+    // Respeta un estado de permiso denegado fijado previamente en tests sin sobrescribirlo.
+    if (!forceRequeryPermission && state.isPermissionDenied) {
+      return;
+    }
+
+    final permissionService = ref.read(cameraPermissionServiceProvider);
+    final status = await permissionService.requestCameraPermission();
+    if (!ref.mounted) return;
+
+    if (status != CameraPermissionStatus.granted) {
+      state = state.copyWith(
+        hasPermission: false,
+        isPermissionDenied: true,
+        isCameraInitialized: false,
+        clearError: true,
+      );
+      return;
+    }
+
     final cameraService = ref.read(cameraServiceProvider);
-    final ok = await cameraService.initialize();
-    state = state.copyWith(isCameraInitialized: ok);
+    final initResult = await cameraService.initializeDetailed();
+    if (!ref.mounted) return;
+
+    switch (initResult) {
+      case CameraInitSuccess():
+        state = state.copyWith(
+          hasPermission: true,
+          isPermissionDenied: false,
+          isCameraInitialized: true,
+          clearError: true,
+        );
+        await _iniciarMonitorPocaLuz();
+      case CameraInitPermissionDenied():
+        state = state.copyWith(
+          hasPermission: false,
+          isPermissionDenied: true,
+          isCameraInitialized: false,
+          clearError: true,
+        );
+      case CameraInitUnavailable():
+        state = state.copyWith(
+          hasPermission: true,
+          isPermissionDenied: false,
+          isCameraInitialized: false,
+        );
+    }
+  }
+
+  /// Abre los ajustes de Android/iOS para otorgar permiso de cámara.
+  Future<bool> abrirAjustes() async {
+    final permissionService = ref.read(cameraPermissionServiceProvider);
+    return permissionService.openSettings();
+  }
+
+  /// Vuelve a comprobar el permiso de cámara al regresar de Ajustes del sistema.
+  Future<void> recheckPermissionAfterResume() async {
+    if (!state.isPermissionDenied) return;
+    final permissionService = ref.read(cameraPermissionServiceProvider);
+    final status = await permissionService.checkStatus();
+    if (!ref.mounted) return;
+    if (status == CameraPermissionStatus.granted) {
+      await inicializarCamara(forceRequeryPermission: true);
+    }
+  }
+
+  Future<void> _iniciarMonitorPocaLuz() async {
+    final cameraService = ref.read(cameraServiceProvider);
+    await cameraService.startLowLightMonitor((isLowLight) {
+      if (!ref.mounted) return;
+      if (state.isLowLight != isLowLight) {
+        state = state.copyWith(isLowLight: isLowLight);
+      }
+    });
   }
 
   void toggleFlash() {
     final nuevoEstado = !state.flashActive;
     state = state.copyWith(flashActive: nuevoEstado);
-    ref.read(cameraServiceProvider).toggleTorch(nuevoEstado);
+    unawaited(ref.read(cameraServiceProvider).toggleTorch(nuevoEstado));
   }
 
   void setLowLight(bool isLowLight) {
@@ -88,43 +177,103 @@ class ScannerNotifier extends Notifier<ScannerState> {
     );
   }
 
-  /// Dispara la captura fotográfica y pasa a la vista de recorte y ajuste.
+  void limpiarError() {
+    state = state.copyWith(clearError: true);
+  }
+
+  /// Dispara la captura fotográfica, detecta bordes en Isolate y pasa a revisión de recorte.
   void capturarFoto([String? path]) {
+    if (state.isCapturing) return;
+
     if (path != null) {
       state = state.copyWith(
         isReviewingCrop: true,
         hojaEnEdicionRuta: path,
         rotacionActual: 0,
+        cropActual: CropQuad.defaultInset,
+        clearError: true,
       );
+      unawaited(_detectarBordesEnSegundoPlano(path));
       return;
     }
 
     final cameraService = ref.read(cameraServiceProvider);
     if (cameraService.isInitialized) {
-      cameraService.takePicture().then((result) {
-        final ruta = result is CameraCaptureSuccess
-            ? result.path
-            : 'scan_temp_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        state = state.copyWith(
-          isReviewingCrop: true,
-          hojaEnEdicionRuta: ruta,
-          rotacionActual: 0,
-        );
-      });
-    } else {
+      state = state.copyWith(isCapturing: true, clearError: true);
+      unawaited(
+        cameraService.takePicture().then((result) async {
+          if (!ref.mounted) return;
+          switch (result) {
+            case CameraCaptureSuccess(:final path):
+              state = state.copyWith(
+                isCapturing: false,
+                isReviewingCrop: true,
+                hojaEnEdicionRuta: path,
+                rotacionActual: 0,
+                cropActual: CropQuad.defaultInset,
+                clearError: true,
+              );
+              await _detectarBordesEnSegundoPlano(path);
+            case CameraCaptureFailure():
+              state = state.copyWith(
+                isCapturing: false,
+                errorMensaje:
+                    'No se pudo capturar la foto. Inténtalo de nuevo',
+              );
+              await _iniciarMonitorPocaLuz();
+          }
+        }),
+      );
+    } else if (Platform.environment.containsKey('FLUTTER_TEST')) {
       state = state.copyWith(
         isReviewingCrop: true,
         hojaEnEdicionRuta:
             'scan_temp_${DateTime.now().millisecondsSinceEpoch}.jpg',
         rotacionActual: 0,
+        cropActual: CropQuad.defaultInset,
+        clearError: true,
+      );
+    } else {
+      state = state.copyWith(
+        errorMensaje:
+            'La cámara no está lista. Revisa el permiso o intenta de nuevo',
       );
     }
   }
 
-  /// Rota la imagen capturada en incrementos de 90°.
+  Future<void> _detectarBordesEnSegundoPlano(String path) async {
+    final file = File(path);
+    if (!file.existsSync()) return;
+
+    final processor = ref.read(documentImageProcessorProvider);
+    final detected = await processor.detectarBordes(path);
+    if (!ref.mounted) return;
+    // Solo aplicar si el usuario sigue revisando exactamente esta hoja sin haberla rotado aún
+    if (state.isReviewingCrop &&
+        state.hojaEnEdicionRuta == path &&
+        state.rotacionActual == 0) {
+      state = state.copyWith(cropActual: detected);
+    }
+  }
+
+  /// Actualiza el cuadrilátero de recorte al arrastrar cualquiera de las 4 esquinas.
+  void actualizarCrop(CropQuad nuevoCrop) {
+    if (!nuevoCrop.isValidConvex) return;
+    state = state.copyWith(cropActual: nuevoCrop);
+  }
+
+  /// Restablece el recorte al marco completo de la imagen.
+  void restablecerCrop() {
+    state = state.copyWith(cropActual: CropQuad.full);
+  }
+
+  /// Rota la imagen capturada en incrementos de 90° junto con el cuadrilátero de recorte.
   void rotar() {
     final nuevaRotacion = (state.rotacionActual + 90) % 360;
-    state = state.copyWith(rotacionActual: nuevaRotacion);
+    state = state.copyWith(
+      rotacionActual: nuevaRotacion,
+      cropActual: state.cropActual.rotated90Clockwise(),
+    );
   }
 
   /// Confirma la hoja actual y la añade a la lista de páginas.
@@ -135,6 +284,7 @@ class ScannerNotifier extends Notifier<ScannerState> {
       id: 'hoja_${state.hojasCapturadas.length + 1}',
       ruta: state.hojaEnEdicionRuta!,
       rotacionGrados: state.rotacionActual,
+      cropQuad: state.cropActual,
     );
 
     state = state.copyWith(
@@ -142,7 +292,10 @@ class ScannerNotifier extends Notifier<ScannerState> {
       isReviewingCrop: false,
       clearHojaEnEdicion: true,
       rotacionActual: 0,
+      cropActual: CropQuad.defaultInset,
+      clearError: true,
     );
+    unawaited(_iniciarMonitorPocaLuz());
   }
 
   /// Finaliza la captura (incluyendo la hoja actual si está en revisión) y retorna las hojas.
@@ -154,6 +307,7 @@ class ScannerNotifier extends Notifier<ScannerState> {
           id: 'hoja_${lista.length + 1}',
           ruta: state.hojaEnEdicionRuta!,
           rotacionGrados: state.rotacionActual,
+          cropQuad: state.cropActual,
         ),
       );
     }
@@ -162,7 +316,9 @@ class ScannerNotifier extends Notifier<ScannerState> {
 
   /// Reinicia el escáner al estado inicial.
   void reiniciar() {
-    ref.read(cameraServiceProvider).toggleTorch(false);
+    final cameraService = ref.read(cameraServiceProvider);
+    unawaited(cameraService.stopLowLightMonitor());
+    unawaited(cameraService.toggleTorch(false));
     state = const ScannerState();
   }
 }

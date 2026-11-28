@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ferrodoc_app/core/navigation/shell_tab_provider.dart';
 import 'package:ferrodoc_app/core/time/clock_provider.dart';
 import 'package:ferrodoc_app/features/actualizacion/presentation/controllers/actualizacion_controller.dart';
 import 'package:ferrodoc_app/features/actualizacion/presentation/widgets/actualizacion_dialog.dart';
@@ -31,7 +32,6 @@ class MainShellScaffold extends ConsumerStatefulWidget {
 
 class _MainShellScaffoldState extends ConsumerState<MainShellScaffold>
     with WidgetsBindingObserver {
-  int _currentIndex = 0;
   DateTime? _backgroundedAt;
 
   @override
@@ -87,16 +87,16 @@ class _MainShellScaffoldState extends ConsumerState<MainShellScaffold>
   }
 
   void _onTabSelected(int index) {
-    if (_currentIndex == index) return;
-    setState(() {
-      _currentIndex = index;
-    });
+    final current = ref.read(shellTabIndexProvider);
+    if (current == index) return;
+    ref.read(shellTabIndexProvider.notifier).setTab(index);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final seguridad = ref.watch(seguridadProvider);
+    final currentIndex = ref.watch(shellTabIndexProvider);
     final carritoIsEmpty = ref.watch(
       carritoNotifierProvider.select((c) => c.isEmpty),
     );
@@ -112,7 +112,7 @@ class _MainShellScaffoldState extends ConsumerState<MainShellScaffold>
       InicioScreen(onNavigateToTab: _onTabSelected),
       const ListaDocumentosScreen(),
       NuevaVentaScreen(
-        isActiveTab: _currentIndex == 2,
+        isActiveTab: currentIndex == 2,
         onVolverAInicio: () => _onTabSelected(0),
         onIrACatalogo: () => _onTabSelected(3),
       ),
@@ -121,22 +121,22 @@ class _MainShellScaffoldState extends ConsumerState<MainShellScaffold>
     ];
 
     return PopScope(
-      canPop: _currentIndex == 0 && carritoIsEmpty,
+      canPop: currentIndex == 0 && carritoIsEmpty,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        if (_currentIndex == 2 && !carritoIsEmpty) {
+        if (currentIndex == 2 && !carritoIsEmpty) {
           // NuevaVentaScreen's PopScope handles the confirmation dialog
           // and invokes onVolverAInicio if confirmed.
           return;
         }
-        if (_currentIndex != 0) {
+        if (currentIndex != 0) {
           _onTabSelected(0);
         } else if (!carritoIsEmpty) {
           _onTabSelected(2);
         }
       },
       child: Scaffold(
-        body: IndexedStack(index: _currentIndex, children: tabs),
+        body: IndexedStack(index: currentIndex, children: tabs),
         bottomNavigationBar: DecoratedBox(
           decoration: BoxDecoration(
             color: colors.surface,
@@ -148,7 +148,7 @@ class _MainShellScaffoldState extends ConsumerState<MainShellScaffold>
             ),
           ),
           child: NavigationBar(
-            selectedIndex: _currentIndex,
+            selectedIndex: currentIndex,
             onDestinationSelected: _onTabSelected,
             backgroundColor: colors.surface,
             indicatorColor: colors.primaryContainer,
