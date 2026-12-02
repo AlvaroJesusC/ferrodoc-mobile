@@ -136,7 +136,9 @@ class RespaldoService {
         final file = File(hoja.ruta);
         if (file.existsSync()) {
           final bytes = await file.readAsBytes();
-          final entryName = 'archivos/${doc.id}_$i.jpg';
+          final ext =
+              hoja.extensionArchivo.isNotEmpty ? hoja.extensionArchivo : 'jpg';
+          final entryName = 'archivos/${doc.id}_$i.$ext';
           archive.addFile(ArchiveFile(entryName, bytes.length, bytes));
           hojaMap['archiveEntry'] = entryName;
         }
@@ -320,8 +322,10 @@ class RespaldoService {
         if (archiveEntry != null) {
           final entryFile = archive.findFile(archiveEntry);
           if (entryFile != null) {
+            final entryExt = p.extension(archiveEntry).toLowerCase();
+            final extWithDot = entryExt.isNotEmpty ? entryExt : '.jpg';
             final restoredPath =
-                p.join(storageDir.path, '${docBase.id}_$i.jpg');
+                p.join(storageDir.path, '${docBase.id}_$i$extWithDot');
             archivosPorEscribir.add(
               (restoredPath, List<int>.from(entryFile.content as List<int>)),
             );

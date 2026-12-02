@@ -11,12 +11,14 @@ class ProductoGridCard extends StatelessWidget {
     required this.producto,
     required this.cantidadEnCarrito,
     required this.onTap,
+    this.onElegirCantidad,
     super.key,
   });
 
   final Producto producto;
   final int cantidadEnCarrito;
   final VoidCallback onTap;
+  final VoidCallback? onElegirCantidad;
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +42,12 @@ class ProductoGridCard extends StatelessWidget {
           HapticFeedback.lightImpact();
           onTap();
         },
+        onLongPress: onElegirCantidad != null
+            ? () {
+                HapticFeedback.mediumImpact();
+                onElegirCantidad!();
+              }
+            : null,
         borderRadius: shapes.cardBorderRadius,
         child: Padding(
           padding: EdgeInsetsDirectional.all(shapes.spaceMedium),
@@ -96,14 +104,69 @@ class ProductoGridCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
 
-              // Precio destacado en Soles
-              Text(
-                producto.precioFormateado,
-                style: typography.titleCard.copyWith(
-                  color: colors.primary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
-                ),
+              // Pie: Precio destacado y botón rápido de cantidad al por mayor
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Text(
+                      producto.precioFormateado,
+                      style: typography.titleCard.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (onElegirCantidad != null) ...[
+                    SizedBox(width: shapes.spaceXSmall),
+                    Semantics(
+                      button: true,
+                      label: 'Elegir cantidad para ${producto.nombre}',
+                      child: Tooltip(
+                        message: 'Elegir cantidad (por mayor)',
+                        child: Material(
+                          color: colors.primaryContainer,
+                          borderRadius: shapes.smallBorderRadius,
+                          child: InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              onElegirCantidad!();
+                            },
+                            borderRadius: shapes.smallBorderRadius,
+                            child: Padding(
+                              padding: EdgeInsetsDirectional.symmetric(
+                                horizontal: shapes.spaceSmall,
+                                vertical: shapes.spaceXSmall + 2,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.dialpad_rounded,
+                                    size: 14,
+                                    color: colors.onPrimaryContainer,
+                                  ),
+                                  SizedBox(width: shapes.spaceXSmall * 0.5),
+                                  Text(
+                                    'Cant.',
+                                    style: typography.badgeLabel.copyWith(
+                                      color: colors.onPrimaryContainer,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),

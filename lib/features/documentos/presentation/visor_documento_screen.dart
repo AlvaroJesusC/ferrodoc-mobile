@@ -9,6 +9,7 @@ import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.da
 import 'package:ferrodoc_app/features/documentos/domain/services/document_storage_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/documento_pdf_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/documento_share_service.dart';
+import 'package:ferrodoc_app/features/documentos/presentation/widgets/archivo_formato_badge.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
@@ -38,6 +39,7 @@ class VisorDocumentoScreen extends ConsumerStatefulWidget {
 
 class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
   int _paginaActual = 0;
+  int? _pdfTotalPaginas;
   bool _panelDetalleExpandido = true;
 
   bool get _debeVerificarArchivosEnDisco =>
@@ -439,8 +441,12 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
           return _buildArchivoInexistenteScaffold(context, doc.id);
         }
 
-        final totalHojas = doc.hojas.isNotEmpty ? doc.hojas.length : 1;
         final currentDoc = doc;
+        final esPdfImportado = currentDoc.esPdfImportado;
+        final esArchivoNoPdf = currentDoc.esArchivoAdjunto && !esPdfImportado;
+        final totalHojas = esPdfImportado
+            ? (_pdfTotalPaginas ?? 1)
+            : (currentDoc.hojas.isNotEmpty ? currentDoc.hojas.length : 1);
 
         return Scaffold(
           backgroundColor: Colors.black,
@@ -468,15 +474,24 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
                       color: Colors.white.withValues(alpha: 0.7),
                       fontSize: 12,
                     ),
+                  )
+                else if (currentDoc.esArchivoAdjunto)
+                  Text(
+                    'Archivo ${currentDoc.formatoPrincipal.etiqueta}',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.7),
+                      fontSize: 12,
+                    ),
                   ),
               ],
             ),
             actions: [
-              IconButton(
-                icon: const Icon(Icons.picture_as_pdf, color: Colors.white),
-                tooltip: 'Ver / Imprimir PDF',
-                onPressed: () => _abrirOpcionesPdf(currentDoc),
-              ),
+              if (!esArchivoNoPdf)
+                IconButton(
+                  icon: const Icon(Icons.picture_as_pdf, color: Colors.white),
+                  tooltip: 'Ver / Imprimir PDF',
+                  onPressed: () => _abrirOpcionesPdf(currentDoc),
+                ),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 onSelected: (value) {
@@ -526,29 +541,55 @@ class _VisorDocumentoScreenState extends ConsumerState<VisorDocumentoScreen> {
           ),
           body: Stack(
             children: [
-              // Visor interactivo con zoom (pellizco y doble toque) y swipe de páginas
-              PageView.builder(
-                itemCount: totalHojas,
-                onPageChanged: (index) {
-                  setState(() {
-                    _paginaActual = index;
-                  });
-                },
-                itemBuilder: (context, index) {
-                  final hoja =
-                      currentDoc.hojas.isNotEmpty &&
-                          index < currentDoc.hojas.length
-                      ? currentDoc.hojas[index]
-                      : null;
+              // Visor según el tipo físico del archivo: PDF importado, archivo Office o fotos escaneadas
+              if (esPdfImportado)
+                PdfRasterPagesView(
+                  filePath: currentDoc.hojas.first.ruta,
+                  fallbackTitle: currentDoc.titulo,
+                  onAbrirOCompartir: () => _compartir(currentDoc),
+                  onPageInfoChanged: (current, total) {
+                    if (!mounted) return;
+                    if (_paginaActual != current || _pdfTotalPaginas != total) {
+                      setState(() {
+                        _paginaActual = current;
+                        _pdfTotalPaginas = total;
+                      });
+                    }
+                  },
+                )
+              else if (esArchivoNoPdf)
+                Center(
+                  child: ArchivoAdjuntoViewerCard(
+                    titulo: currentDoc.titulo,
+                    rutaArchivo: currentDoc.hojas.first.ruta,
+                    formato: currentDoc.hojas.first.formatoArchivo,
+                    extensionArchivo: currentDoc.hojas.first.extensionArchivo,
+                    onAbrirOCompartir: () => _compartir(currentDoc),
+                  ),
+                )
+              else
+                PageView.builder(
+                  itemCount: totalHojas,
+                  onPageChanged: (index) {
+                    setState(() {
+                      _paginaActual = index;
+                    });
+                  },
+                  itemBuilder: (context, index) {
+                    final hoja =
+                        currentDoc.hojas.isNotEmpty &&
+                            index < currentDoc.hojas.length
+                        ? currentDoc.hojas[index]
+                        : null;
 
-                  return _ZoomableDocumentPage(
-                    documento: currentDoc,
-                    hoja: hoja,
-                    index: index,
-                    totalHojas: totalHojas,
-                  );
-                },
-              ),
+                    return _ZoomableDocumentPage(
+                      documento: currentDoc,
+                      hoja: hoja,
+                      index: index,
+                      totalHojas: totalHojas,
+                    );
+                  },
+                ),
 
               // Panel inferior desplegable con datos del documento
               Positioned(

@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:ferrodoc_app/data/database/app_database.dart';
+import 'package:ferrodoc_app/data/repositories/drift_documento_repository.dart';
 import 'package:ferrodoc_app/features/documentos/data/repositories/documento_repository.dart';
 import 'package:ferrodoc_app/features/documentos/data/repositories/documento_repository_provider.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/crop_quad.dart';
@@ -203,6 +206,48 @@ void main() {
       final deleted = await storage.eliminarPdfDocumento(doc.id);
       expect(deleted, isTrue);
       expect(File(pdfPath).existsSync(), isFalse);
+    });
+
+    test('DriftDocumentoRepository permite guardar múltiples documentos multipágina sin colisión de hoja_1/hoja_2',
+        () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final repo = DriftDocumentoRepository(db);
+      addTearDown(() async {
+        repo.dispose();
+        await db.close();
+      });
+
+      final now = DateTime(2026, 11, 27);
+      final doc1 = Documento(
+        id: 'doc_1',
+        titulo: 'Factura 1',
+        tipo: TipoDocumento.factura,
+        hojas: const [HojaDocumento(id: 'hoja_1', ruta: 'a.jpg')],
+        fechaComprobante: now,
+        creadoEn: now,
+        actualizadoEn: now,
+      );
+      final doc2 = Documento(
+        id: 'doc_2',
+        titulo: 'Factura 2 hojas',
+        tipo: TipoDocumento.factura,
+        hojas: const [
+          HojaDocumento(id: 'hoja_1', ruta: 'b1.jpg'),
+          HojaDocumento(id: 'hoja_2', ruta: 'b2.jpg'),
+        ],
+        fechaComprobante: now,
+        creadoEn: now,
+        actualizadoEn: now,
+      );
+
+      await repo.guardarDocumento(doc1);
+      await repo.guardarDocumento(doc2);
+
+      final todos = await repo.getDocumentos();
+      expect(todos.length, equals(2));
+      final guardado2 = await repo.getDocumentoById('doc_2');
+      expect(guardado2, isNotNull);
+      expect(guardado2!.hojas.length, equals(2));
     });
   });
 

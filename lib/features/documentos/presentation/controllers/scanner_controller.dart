@@ -6,6 +6,7 @@ import 'package:ferrodoc_app/features/documentos/domain/models/crop_quad.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/hoja_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/camera_permission_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/camera_service.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/document_file_picker_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/document_image_processor.dart';
 
 /// Estado inmutable del flujo de captura y escaneo de cámara (P05).
@@ -23,6 +24,7 @@ class ScannerState {
     this.hojaEnEdicionRuta,
     this.isCameraInitialized = false,
     this.isCapturing = false,
+    this.isImportingFile = false,
     this.errorMensaje,
   });
 
@@ -37,6 +39,7 @@ class ScannerState {
   final String? hojaEnEdicionRuta;
   final bool isCameraInitialized;
   final bool isCapturing;
+  final bool isImportingFile;
   final String? errorMensaje;
 
   int get numeroHojas => hojasCapturadas.length;
@@ -54,6 +57,7 @@ class ScannerState {
     bool clearHojaEnEdicion = false,
     bool? isCameraInitialized,
     bool? isCapturing,
+    bool? isImportingFile,
     String? errorMensaje,
     bool clearError = false,
   }) {
@@ -71,6 +75,7 @@ class ScannerState {
           : (hojaEnEdicionRuta ?? this.hojaEnEdicionRuta),
       isCameraInitialized: isCameraInitialized ?? this.isCameraInitialized,
       isCapturing: isCapturing ?? this.isCapturing,
+      isImportingFile: isImportingFile ?? this.isImportingFile,
       errorMensaje: clearError ? null : (errorMensaje ?? this.errorMensaje),
     );
   }
@@ -281,7 +286,7 @@ class ScannerNotifier extends Notifier<ScannerState> {
     if (state.hojaEnEdicionRuta == null) return;
 
     final nuevaHoja = HojaDocumento(
-      id: 'hoja_${state.hojasCapturadas.length + 1}',
+      id: 'hoja_${DateTime.now().microsecondsSinceEpoch}_${state.hojasCapturadas.length + 1}',
       ruta: state.hojaEnEdicionRuta!,
       rotacionGrados: state.rotacionActual,
       cropQuad: state.cropActual,
@@ -298,13 +303,54 @@ class ScannerNotifier extends Notifier<ScannerState> {
     unawaited(_iniciarMonitorPocaLuz());
   }
 
+  /// Permite importar un archivo existente (PDF, Word, Excel o imagen) desde el dispositivo.
+  ///
+  /// Si el archivo es una imagen, entra al flujo normal de recorte/rotación.
+  /// Si es un PDF, Excel o Word, se retorna en [DocumentPickSuccess] para pasar directo a P06.
+  Future<DocumentPickResult> seleccionarArchivo() async {
+    if (state.isCapturing || state.isImportingFile) {
+      return const DocumentPickCancelled();
+    }
+
+    state = state.copyWith(isImportingFile: true, clearError: true);
+
+    final picker = ref.read(documentFilePickerServiceProvider);
+    final result = await picker.seleccionarArchivoDocumento();
+    if (!ref.mounted) return const DocumentPickCancelled();
+
+    switch (result) {
+      case DocumentPickSuccess(:final file):
+        state = state.copyWith(isImportingFile: false, clearError: true);
+        if (file.esImagen) {
+          capturarFoto(file.path);
+        }
+        return result;
+      case DocumentPickCancelled():
+        state = state.copyWith(isImportingFile: false);
+        return result;
+      case DocumentPickUnsupportedFormat():
+        state = state.copyWith(
+          isImportingFile: false,
+          errorMensaje:
+              'Formato no compatible. Elige un archivo PDF, Word, Excel o imagen',
+        );
+        return result;
+      case DocumentPickFailure(:final message):
+        state = state.copyWith(
+          isImportingFile: false,
+          errorMensaje: message,
+        );
+        return result;
+    }
+  }
+
   /// Finaliza la captura (incluyendo la hoja actual si está en revisión) y retorna las hojas.
   List<HojaDocumento> finalizarCaptura() {
     final lista = List<HojaDocumento>.from(state.hojasCapturadas);
     if (state.isReviewingCrop && state.hojaEnEdicionRuta != null) {
       lista.add(
         HojaDocumento(
-          id: 'hoja_${lista.length + 1}',
+          id: 'hoja_${DateTime.now().microsecondsSinceEpoch}_${lista.length + 1}',
           ruta: state.hojaEnEdicionRuta!,
           rotacionGrados: state.rotacionActual,
           cropQuad: state.cropActual,

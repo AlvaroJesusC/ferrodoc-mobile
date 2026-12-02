@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.dart';
+import 'package:ferrodoc_app/features/documentos/presentation/widgets/archivo_formato_badge.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
@@ -39,7 +40,15 @@ class DocumentoListCard extends StatelessWidget {
     final primeraHoja = documento.hojas.isNotEmpty
         ? documento.hojas.first
         : null;
-    final thumbnailFile = primeraHoja != null ? File(primeraHoja.ruta) : null;
+    final esArchivoAdjunto = documento.esArchivoAdjunto;
+    final (formatoBg, formatoFg) = formatoArchivoColors(
+      colors,
+      documento.formatoPrincipal,
+    );
+    final thumbnailFile =
+        (primeraHoja != null && primeraHoja.esImagen)
+            ? File(primeraHoja.ruta)
+            : null;
     final tieneMiniatura = thumbnailFile != null && thumbnailFile.existsSync();
 
     return Container(
@@ -59,14 +68,37 @@ class DocumentoListCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Miniatura real de la primera hoja escaneada o ícono representativo del tipo
+                // Miniatura real de imagen escaneada o ficha visual del formato adjunto (PDF/Excel/Word)
                 ClipRRect(
                   borderRadius: shapes.smallBorderRadius,
                   child: Container(
                     width: 48,
                     height: 56,
-                    color: badgeBg,
-                    child: (tieneMiniatura && primeraHoja != null)
+                    color: esArchivoAdjunto ? formatoBg : badgeBg,
+                    child: esArchivoAdjunto && primeraHoja != null
+                        ? Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                primeraHoja.formatoArchivo.icono,
+                                color: formatoFg,
+                                size: 22,
+                              ),
+                              if (primeraHoja.extensionArchivo.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  primeraHoja.extensionArchivo.toUpperCase(),
+                                  style: typography.labelUppercase.copyWith(
+                                    color: formatoFg,
+                                    fontSize: 9,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ],
+                          )
+                        : (tieneMiniatura && primeraHoja != null)
                         ? RotatedBox(
                             quarterTurns: primeraHoja.rotacionGrados ~/ 90,
                             child: Image.file(
@@ -94,7 +126,10 @@ class DocumentoListCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: shapes.spaceXSmall,
+                        runSpacing: shapes.spaceXSmall,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Container(
                             padding: EdgeInsetsDirectional.symmetric(
@@ -113,8 +148,11 @@ class DocumentoListCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (documento.totalHojas > 1) ...[
-                            SizedBox(width: shapes.spaceXSmall),
+                          if (esArchivoAdjunto)
+                            ArchivoFormatoBadge(
+                              formato: documento.formatoPrincipal,
+                            ),
+                          if (!esArchivoAdjunto && documento.totalHojas > 1)
                             Container(
                               padding: EdgeInsetsDirectional.symmetric(
                                 horizontal: shapes.spaceSmall,
@@ -132,7 +170,6 @@ class DocumentoListCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                       SizedBox(height: shapes.spaceXSmall),

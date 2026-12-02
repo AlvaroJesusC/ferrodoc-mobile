@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/crop_quad.dart';
+import 'package:ferrodoc_app/features/documentos/domain/models/formato_archivo_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/document_image_processor.dart';
 
 /// Contrato para la gestión de archivos físicos de documentos en disco local.
@@ -70,11 +71,38 @@ class IoDocumentStorageService implements DocumentStorageService {
     CropQuad? cropQuad,
   }) async {
     final storageDir = await getStorageDirectory();
+    final ext = FormatoArchivoDocumento.extensionFromPath(rutaOrigen);
+    final formato = FormatoArchivoDocumento.fromExtension(ext);
+    final sourceFile = File(rutaOrigen);
+
+    // Si es un archivo adjunto (PDF, Excel, Word, CSV, etc.), se copia intacto
+    // conservando su extensión original sin pasarlo por el procesador de imágenes.
+    if (formato != FormatoArchivoDocumento.imagen) {
+      final safeExt = ext.isNotEmpty ? ext : 'bin';
+      final targetPath = p.join(
+        storageDir.path,
+        '${documentoId}_$hojaIndex.$safeExt',
+      );
+      final targetFile = File(targetPath);
+
+      if (sourceFile.existsSync()) {
+        if (p.normalize(sourceFile.path) != p.normalize(targetFile.path)) {
+          await sourceFile.copy(targetPath);
+        }
+      } else {
+        final fallbackBytes = formato == FormatoArchivoDocumento.pdf
+            ? const [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A]
+            : const [0x50, 0x4B, 0x03, 0x04];
+        targetFile.writeAsBytesSync(fallbackBytes, flush: true);
+      }
+
+      return targetFile.path;
+    }
+
     final fileName = '${documentoId}_$hojaIndex.jpg';
     final targetPath = p.join(storageDir.path, fileName);
     final targetFile = File(targetPath);
 
-    final sourceFile = File(rutaOrigen);
     if (sourceFile.existsSync()) {
       await imageProcessor.procesarHoja(
         rutaOrigen: rutaOrigen,

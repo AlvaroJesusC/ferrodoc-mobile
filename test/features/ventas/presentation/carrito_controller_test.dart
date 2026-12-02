@@ -111,5 +111,45 @@ void main() {
       notifier.vaciarCarrito();
       expect(container.read(carritoNotifierProvider).isEmpty, isTrue);
     });
+
+    test('establecerCantidadProducto fija cantidades al por mayor y elimina si <= 0', () {
+      final notifier = container.read(carritoNotifierProvider.notifier);
+      final prod = _prod('p_clavos', 'Clavo 3 pulgadas', 0.50);
+
+      notifier.establecerCantidadProducto(prod, 100);
+      var state = container.read(carritoNotifierProvider);
+      expect(state.lineas.length, 1);
+      expect(state.lineas.first.cantidad, 100);
+      expect(state.subtotal, 50.00);
+
+      // Actualiza cantidad exacta sin sumar encima
+      notifier.establecerCantidadProducto(prod, 250);
+      state = container.read(carritoNotifierProvider);
+      expect(state.lineas.first.cantidad, 250);
+      expect(state.subtotal, 125.00);
+
+      // Si es <= 0 quita el producto
+      notifier.establecerCantidadProducto(prod, 0);
+      expect(container.read(carritoNotifierProvider).isEmpty, isTrue);
+    });
+
+    test('agregarProductoLibre con cantidad y establecerCantidadLinea operan al por mayor', () {
+      final notifier = container.read(carritoNotifierProvider.notifier);
+      notifier.agregarProductoLibre('Arena fina bolsa', 6.00, cantidad: 50);
+
+      var state = container.read(carritoNotifierProvider);
+      expect(state.lineas.length, 1);
+      expect(state.lineas.first.cantidad, 50);
+      expect(state.subtotal, 300.00);
+
+      final lineaId = state.lineas.first.id;
+      notifier.establecerCantidadLinea(lineaId, 80);
+      state = container.read(carritoNotifierProvider);
+      expect(state.lineas.first.cantidad, 80);
+      expect(state.subtotal, 480.00);
+
+      notifier.establecerCantidadLinea(lineaId, 0);
+      expect(container.read(carritoNotifierProvider).isEmpty, isTrue);
+    });
   });
 }

@@ -34,9 +34,13 @@ class CarritoNotifier extends Notifier<CarritoState> {
     state = state.copyWith(lineas: lineas);
   }
 
-  /// Agrega un producto libre (no registrado en el catálogo).
-  void agregarProductoLibre(String nombre, double precio) {
-    if (nombre.trim().isEmpty || precio <= 0) return;
+  /// Agrega un producto libre (no registrado en el catálogo) con cantidad opcional.
+  void agregarProductoLibre(
+    String nombre,
+    double precio, {
+    int cantidad = 1,
+  }) {
+    if (nombre.trim().isEmpty || precio <= 0 || cantidad <= 0) return;
 
     final lineas = List<LineaVenta>.from(state.lineas);
     lineas.add(
@@ -44,11 +48,60 @@ class CarritoNotifier extends Notifier<CarritoState> {
         id: 'linea_libre_${DateTime.now().millisecondsSinceEpoch}',
         nombre: nombre.trim(),
         precioUnitario: precio,
-        cantidad: 1,
+        cantidad: cantidad,
         esProductoLibre: true,
       ),
     );
 
+    state = state.copyWith(lineas: lineas);
+  }
+
+  /// Fija una cantidad exacta para un producto del catálogo (útil para ventas al por mayor).
+  ///
+  /// Si [cantidad] <= 0, quita el producto del carrito si estaba presente.
+  void establecerCantidadProducto(Producto producto, int cantidad) {
+    final lineas = List<LineaVenta>.from(state.lineas);
+    final index = lineas.indexWhere((l) => l.productoId == producto.id);
+
+    if (cantidad <= 0) {
+      if (index >= 0) {
+        lineas.removeAt(index);
+        state = state.copyWith(lineas: lineas);
+      }
+      return;
+    }
+
+    if (index >= 0) {
+      lineas[index] = lineas[index].copyWith(cantidad: cantidad);
+    } else {
+      lineas.add(
+        LineaVenta(
+          id: 'linea_${DateTime.now().millisecondsSinceEpoch}_${producto.id}',
+          productoId: producto.id,
+          nombre: producto.nombre,
+          precioUnitario: producto.precio,
+          cantidad: cantidad,
+          esProductoLibre: false,
+        ),
+      );
+    }
+
+    state = state.copyWith(lineas: lineas);
+  }
+
+  /// Fija una cantidad exacta para una línea existente del carrito por su [lineaId].
+  ///
+  /// Si [cantidad] <= 0, elimina la línea del carrito.
+  void establecerCantidadLinea(String lineaId, int cantidad) {
+    final lineas = List<LineaVenta>.from(state.lineas);
+    final index = lineas.indexWhere((l) => l.id == lineaId);
+    if (index < 0) return;
+
+    if (cantidad <= 0) {
+      lineas.removeAt(index);
+    } else {
+      lineas[index] = lineas[index].copyWith(cantidad: cantidad);
+    }
     state = state.copyWith(lineas: lineas);
   }
 

@@ -122,7 +122,9 @@ class InicioNotifier extends Notifier<InicioUiState> {
 
     final List<DocumentoReciente> docsRecientes = documentos.take(3).map((Documento d) {
       final String info = d.montoFormateado ??
-          '${d.totalHojas} ${d.totalHojas == 1 ? "hoja" : "hojas"}';
+          (d.esArchivoAdjunto
+              ? 'Archivo ${d.formatoPrincipal.etiqueta}'
+              : '${d.totalHojas} ${d.totalHojas == 1 ? "hoja" : "hojas"}');
       return DocumentoReciente(
         id: d.id,
         titulo: d.titulo,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/hoja_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/camera_service.dart';
+import 'package:ferrodoc_app/features/documentos/domain/services/document_file_picker_service.dart';
 import 'package:ferrodoc_app/features/documentos/presentation/controllers/scanner_controller.dart';
 import 'package:ferrodoc_app/features/documentos/presentation/guardar_documento_screen.dart';
 import 'package:ferrodoc_app/features/documentos/presentation/widgets/scanner_overlay_cropper.dart';
@@ -115,13 +116,52 @@ class _EscanerDocumentosScreenState
     return resultado ?? false;
   }
 
-  void _onContinuar(List<HojaDocumento> hojas) {
+  void _onContinuar(
+    List<HojaDocumento> hojas, {
+    String? nombreArchivoOriginal,
+  }) {
     if (hojas.isEmpty) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => GuardarDocumentoScreen(hojas: hojas),
+        builder: (context) => GuardarDocumentoScreen(
+          hojas: hojas,
+          nombreArchivoOriginal: nombreArchivoOriginal,
+        ),
       ),
     );
+  }
+
+  Future<void> _onImportarArchivo() async {
+    final notifier = ref.read(scannerNotifierProvider.notifier);
+    final result = await notifier.seleccionarArchivo();
+    if (!mounted) return;
+
+    switch (result) {
+      case DocumentPickSuccess(:final file) when !file.esImagen:
+        final hojaArchivo = HojaDocumento(
+          id: 'archivo_${DateTime.now().microsecondsSinceEpoch}',
+          ruta: file.path,
+        );
+        _onContinuar(
+          [hojaArchivo],
+          nombreArchivoOriginal: file.name,
+        );
+      case DocumentPickSuccess():
+      case DocumentPickCancelled():
+        break;
+      case DocumentPickUnsupportedFormat():
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Formato no compatible. Elige un archivo PDF, Word, Excel o imagen',
+            ),
+          ),
+        );
+      case DocumentPickFailure(:final message):
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+    }
   }
 
   @override
@@ -173,6 +213,21 @@ class _EscanerDocumentosScreenState
                     foregroundColor: colors.onPrimary,
                   ),
                   child: const Text('Abrir ajustes'),
+                ),
+                SizedBox(height: shapes.spaceSmall),
+                OutlinedButton.icon(
+                  onPressed: scannerState.isImportingFile
+                      ? null
+                      : () => unawaited(_onImportarArchivo()),
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('Subir archivo (PDF, Excel, Word)'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.primary,
+                    side: BorderSide(
+                      color: colors.primary,
+                      width: colors.hairlineWidth,
+                    ),
+                  ),
                 ),
                 SizedBox(height: shapes.spaceSmall),
                 TextButton(
@@ -362,7 +417,10 @@ class _EscanerDocumentosScreenState
                     : _CaptureControls(
                         hojasCapturadas: scannerState.numeroHojas,
                         isCapturing: scannerState.isCapturing,
+                        isImportingFile: scannerState.isImportingFile,
                         onCapturar: () => notifier.capturarFoto(),
+                        onImportarArchivo: () =>
+                            unawaited(_onImportarArchivo()),
                         onContinuarSiHayHojas: scannerState.numeroHojas > 0
                             ? () {
                                 final hojas = notifier.finalizarCaptura();
@@ -580,24 +638,30 @@ class _CaptureControls extends StatelessWidget {
   const _CaptureControls({
     required this.hojasCapturadas,
     required this.isCapturing,
+    required this.isImportingFile,
     required this.onCapturar,
+    required this.onImportarArchivo,
     this.onContinuarSiHayHojas,
   });
 
   final int hojasCapturadas;
   final bool isCapturing;
+  final bool isImportingFile;
   final VoidCallback onCapturar;
+  final VoidCallback onImportarArchivo;
   final VoidCallback? onContinuarSiHayHojas;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final shapes = AppShapes.of(context);
+    final typography = AppTypography.of(context);
+    final busy = isCapturing || isImportingFile;
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (hojasCapturadas > 0)
+        if (hojasCapturadas > 0) ...[
           Container(
             padding: EdgeInsetsDirectional.symmetric(
               horizontal: shapes.spaceMedium,
@@ -605,65 +669,131 @@ class _CaptureControls extends StatelessWidget {
             ),
             decoration: BoxDecoration(
               color: Colors.white12,
-              borderRadius: shapes.smallBorderRadius,
+              borderRadius: shapes.pillBorderRadius,
             ),
             child: Text(
-              '$hojasCapturadas ${hojasCapturadas == 1 ? "hoja" : "hojas"}',
-              style: const TextStyle(
+              '$hojasCapturadas ${hojasCapturadas == 1 ? "hoja capturada" : "hojas capturadas"}',
+              style: typography.labelSubtle.copyWith(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
               ),
             ),
-          )
-        else
-          const SizedBox(width: 48),
-
-        // Botón principal obturador
-        Semantics(
-          button: true,
-          label: 'Capturar hoja',
-          child: GestureDetector(
-            onTap: isCapturing ? null : onCapturar,
-            child: Container(
-              width: 72,
-              height: 72,
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 4),
-              ),
-              child: isCapturing
-                  ? const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 3,
-                        color: Colors.white,
+          ),
+          SizedBox(height: shapes.spaceMedium),
+        ],
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            // Botón para cargar archivo (PDF, Excel, Word o imagen) al lado del obturador
+            SizedBox(
+              width: 88,
+              child: Semantics(
+                button: true,
+                label: 'Cargar archivo PDF, Excel, Word o imagen',
+                child: Tooltip(
+                  message: 'Subir PDF, Excel, Word o imagen',
+                  child: InkWell(
+                    onTap: busy ? null : onImportarArchivo,
+                    borderRadius: shapes.mediumBorderRadius,
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.symmetric(
+                        vertical: shapes.spaceXSmall,
+                        horizontal: shapes.spaceSmall,
                       ),
-                    )
-                  : const DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white30,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: isImportingFile
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.upload_file_outlined,
+                                    color: Colors.white,
+                                    size: 24,
+                                  ),
+                          ),
+                          SizedBox(height: shapes.spaceXSmall),
+                          Text(
+                            'Archivo',
+                            style: typography.labelSubtle.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-            ),
-          ),
-        ),
-
-        if (onContinuarSiHayHojas != null)
-          TextButton(
-            onPressed: onContinuarSiHayHojas,
-            child: Text(
-              'Continuar',
-              style: TextStyle(
-                color: colors.primary,
-                fontWeight: FontWeight.w800,
-                fontSize: 16,
+                  ),
+                ),
               ),
             ),
-          )
-        else
-          const SizedBox(width: 48),
+
+            // Botón principal obturador
+            Semantics(
+              button: true,
+              label: 'Capturar hoja',
+              child: GestureDetector(
+                onTap: busy ? null : onCapturar,
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 4),
+                  ),
+                  child: isCapturing
+                      ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+
+            // Extremo derecho: Continuar si ya hay hojas o espacio balanceado
+            SizedBox(
+              width: 88,
+              child: onContinuarSiHayHojas != null
+                  ? TextButton(
+                      onPressed: busy ? null : onContinuarSiHayHojas,
+                      child: Text(
+                        'Continuar',
+                        style: typography.buttonLabel.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
       ],
     );
   }

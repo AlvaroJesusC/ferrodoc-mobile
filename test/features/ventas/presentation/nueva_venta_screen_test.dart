@@ -152,5 +152,105 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+        'selector al por mayor permite elegir atajo recomendado (50) e ingresar cantidad manual',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await prodRepo.saveProducto(
+        _prod('p_clavos', 'Clavo 2 pulgadas', 1.50),
+      );
+
+      await tester.pumpWidget(_createVentaApp(prodRepo: prodRepo));
+      await tester.pumpAndSettle();
+
+      // Abrir hoja de cantidad desde el botón visible Cant. en la tarjeta
+      await tester.ensureVisible(find.text('Cant.'));
+      await tester.tap(find.text('Cant.'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cantidad al por mayor'), findsOneWidget);
+      expect(find.text('Cantidades recomendadas (al por mayor)'), findsOneWidget);
+      expect(find.text('50'), findsOneWidget);
+      expect(find.text('100'), findsOneWidget);
+
+      // Tocar atajo recomendado de 50 unidades
+      await tester.tap(find.text('50'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Agregar 50 u. al carrito'), findsOneWidget);
+      await tester.tap(find.text('Agregar 50 u. al carrito'));
+      await tester.pumpAndSettle();
+
+      // Carrito actualizado con 50 unidades y S/ 75.00
+      expect(find.text('1 producto · 50 unidades'), findsOneWidget);
+      expect(find.text('Cobrar S/ 75.00'), findsOneWidget);
+
+      // Abrir detalle del carrito y editar cantidad manualmente a 120
+      await tester.tap(find.text('1 producto · 50 unidades'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('50'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Cantidad manual'),
+        '120',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Actualizar a 120 u.'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.widgetWithText(FilledButton, 'Cobrar S/ 180.00'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Producto libre permite elegir cantidad al por mayor (100)',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_createVentaApp(prodRepo: prodRepo));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Producto libre'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField).at(1),
+        'Tornillo drywall',
+      );
+      await tester.enterText(
+        find.byType(TextField).at(2),
+        '0.50',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('100'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Agregar al carrito · S/ 50.00'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 producto · 100 unidades'), findsOneWidget);
+      expect(find.text('Cobrar S/ 50.00'), findsOneWidget);
+    });
   });
 }

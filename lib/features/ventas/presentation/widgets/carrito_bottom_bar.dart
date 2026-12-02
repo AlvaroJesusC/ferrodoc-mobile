@@ -77,11 +77,15 @@ class CarritoBottomBar extends StatelessWidget {
                         else ...[
                           Row(
                             children: [
-                              Text(
-                                carrito.resumenTexto,
-                                style: typography.labelSubtle.copyWith(
-                                  color: colors.onSurfaceMuted,
-                                  fontSize: 12,
+                              Flexible(
+                                child: Text(
+                                  carrito.resumenTexto,
+                                  style: typography.labelSubtle.copyWith(
+                                    color: colors.onSurfaceMuted,
+                                    fontSize: 12,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               Icon(

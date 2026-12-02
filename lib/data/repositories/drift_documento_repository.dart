@@ -37,8 +37,12 @@ class DriftDocumentoRepository implements DocumentoRepository {
     int index,
     HojaDocumento h,
   ) {
+    // Garantiza unicidad global de clave primaria en SQLite aunque varios documentos
+    // lleguen con IDs locales cortos como 'hoja_1' o 'h1'.
+    final uniqueHojaId =
+        h.id.startsWith('${docId}_') ? h.id : '${docId}_h${index}_${h.id}';
     return HojasDocumentoTableCompanion(
-      id: Value(h.id),
+      id: Value(uniqueHojaId),
       documentoId: Value(docId),
       numeroHoja: Value(index),
       pathArchivo: Value(h.ruta),

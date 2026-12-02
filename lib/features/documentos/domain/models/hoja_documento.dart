@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:ferrodoc_app/features/documentos/domain/models/crop_quad.dart';
+import 'package:ferrodoc_app/features/documentos/domain/models/formato_archivo_documento.dart';
 
-/// Hoja o página escaneada que forma parte de un documento digital (F01, F05).
+/// Hoja o archivo adjunto que forma parte de un documento digital (F01, F05).
 @immutable
 class HojaDocumento {
   const HojaDocumento({
@@ -15,6 +17,29 @@ class HojaDocumento {
   final String ruta;
   final int rotacionGrados;
   final CropQuad? cropQuad;
+
+  /// Extensión normalizada sin punto (ej. `"jpg"`, `"pdf"`, `"xlsx"`, `"docx"`).
+  String get extensionArchivo => FormatoArchivoDocumento.extensionFromPath(ruta);
+
+  /// Clasificación del formato físico del archivo.
+  FormatoArchivoDocumento get formatoArchivo =>
+      FormatoArchivoDocumento.fromPath(ruta);
+
+  /// Indica si la hoja corresponde a una imagen (foto escaneada o cargada).
+  bool get esImagen => formatoArchivo == FormatoArchivoDocumento.imagen;
+
+  /// Indica si el archivo corresponde a un documento PDF importado.
+  bool get esPdf => formatoArchivo == FormatoArchivoDocumento.pdf;
+
+  /// Indica si es un archivo documental no-imagen (PDF, Excel, Word u otro).
+  bool get esArchivoAdjunto => !esImagen;
+
+  /// Nombre base del archivo en disco.
+  String get nombreArchivo => p.basename(ruta);
+
+  /// MIME type adecuado para compartir o abrir el archivo en Android.
+  String get mimeType =>
+      FormatoArchivoDocumento.mimeTypeForExtension(extensionArchivo);
 
   HojaDocumento copyWith({
     String? id,

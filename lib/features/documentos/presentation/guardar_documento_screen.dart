@@ -8,6 +8,7 @@ import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.da
 import 'package:ferrodoc_app/features/documentos/domain/services/document_storage_service.dart';
 import 'package:ferrodoc_app/features/documentos/domain/services/documento_pdf_service.dart';
 import 'package:ferrodoc_app/features/documentos/presentation/controllers/scanner_controller.dart';
+import 'package:ferrodoc_app/features/documentos/presentation/widgets/archivo_formato_badge.dart';
 import 'package:ferrodoc_app/theme/app_colors.dart';
 import 'package:ferrodoc_app/theme/app_shapes.dart';
 import 'package:ferrodoc_app/theme/app_typography.dart';
@@ -16,11 +17,13 @@ import 'package:ferrodoc_app/theme/app_typography.dart';
 class GuardarDocumentoScreen extends ConsumerStatefulWidget {
   const GuardarDocumentoScreen({
     required this.hojas,
+    this.nombreArchivoOriginal,
     this.simularFalloGuardado = false,
     super.key,
   });
 
   final List<HojaDocumento> hojas;
+  final String? nombreArchivoOriginal;
   final bool simularFalloGuardado;
 
   @override
@@ -179,9 +182,11 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
           cropQuad: hoja.cropQuad,
         );
         // Los píxeles del archivo persistido ya quedan recortados y derechos (rotación 0)
+        // y el ID de hoja se vincula a docId para garantizar unicidad global en SQLite.
         final fueProcesadoReal = File(hoja.ruta).existsSync();
         hojasPersistidas.add(
           hoja.copyWith(
+            id: '${docId}_hoja_${i + 1}',
             ruta: rutaPersistida,
             rotacionGrados: fueProcesadoReal ? 0 : hoja.rotacionGrados,
             clearCropQuad: true,
@@ -213,8 +218,9 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
 
       await repo.guardarDocumento(doc);
 
-      // Compilar y guardar físicamente el PDF multipágina en disco
-      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      // Compilar y guardar físicamente el PDF multipágina solo si el documento es de fotos escaneadas
+      if (!doc.esArchivoAdjunto &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
         final pdfService = ref.read(documentoPdfServiceProvider);
         try {
           await pdfService.generarYGuardarPdf(doc);
@@ -250,6 +256,10 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
   }
 
   void _abrirVistaPreviaAmpliada() {
+    final esArchivoAdjunto =
+        widget.hojas.isNotEmpty && widget.hojas.first.esArchivoAdjunto;
+    final primeraHoja = widget.hojas.isNotEmpty ? widget.hojas.first : null;
+
     showDialog<void>(
       context: context,
       builder: (context) {
@@ -259,42 +269,66 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
             appBar: AppBar(
               backgroundColor: Colors.black,
               iconTheme: const IconThemeData(color: Colors.white),
-              title: const Text('Vista previa', style: TextStyle(color: Colors.white)),
-            ),
-            body: Center(
-              child: PageView.builder(
-                itemCount: widget.hojas.length,
-                itemBuilder: (context, index) {
-                  final hoja = widget.hojas[index];
-                  final file = File(hoja.ruta);
-                  final existe = file.existsSync();
-
-                  return InteractiveViewer(
-                    minScale: 0.8,
-                    maxScale: 5.0,
-                    child: Center(
-                      child: existe
-                          ? RotatedBox(
-                              quarterTurns: hoja.rotacionGrados ~/ 90,
-                              child: Image.file(file, fit: BoxFit.contain),
-                            )
-                          : Container(
-                              width: 320,
-                              height: 440,
-                              color: Colors.white,
-                              child: const Center(
-                                child: Icon(
-                                  Icons.document_scanner,
-                                  size: 80,
-                                  color: Colors.black54,
-                                ),
-                              ),
-                            ),
-                    ),
-                  );
-                },
+              title: const Text(
+                'Vista previa',
+                style: TextStyle(color: Colors.white),
               ),
             ),
+            body: (esArchivoAdjunto && primeraHoja != null)
+                ? (primeraHoja.esPdf
+                    ? PdfRasterPagesView(
+                        filePath: primeraHoja.ruta,
+                        fallbackTitle:
+                            widget.nombreArchivoOriginal ??
+                            primeraHoja.nombreArchivo,
+                      )
+                    : Center(
+                        child: ArchivoAdjuntoViewerCard(
+                          titulo:
+                              widget.nombreArchivoOriginal ??
+                              primeraHoja.nombreArchivo,
+                          rutaArchivo: primeraHoja.ruta,
+                          formato: primeraHoja.formatoArchivo,
+                          extensionArchivo: primeraHoja.extensionArchivo,
+                        ),
+                      ))
+                : Center(
+                    child: PageView.builder(
+                      itemCount: widget.hojas.length,
+                      itemBuilder: (context, index) {
+                        final hoja = widget.hojas[index];
+                        final file = File(hoja.ruta);
+                        final existe = file.existsSync();
+
+                        return InteractiveViewer(
+                          minScale: 0.8,
+                          maxScale: 5.0,
+                          child: Center(
+                            child: existe
+                                ? RotatedBox(
+                                    quarterTurns: hoja.rotacionGrados ~/ 90,
+                                    child: Image.file(
+                                      file,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  )
+                                : Container(
+                                    width: 320,
+                                    height: 440,
+                                    color: Colors.white,
+                                    child: const Center(
+                                      child: Icon(
+                                        Icons.document_scanner,
+                                        size: 80,
+                                        color: Colors.black54,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         );
       },
@@ -388,90 +422,109 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
                 SizedBox(height: shapes.spaceBase),
               ],
 
-              // Vista previa táctil miniatura (amplía con zoom)
-              Center(
-                child: GestureDetector(
+              // Vista previa táctil miniatura (imagen escaneada o archivo PDF/Excel/Word)
+              if (widget.hojas.isNotEmpty &&
+                  widget.hojas.first.esArchivoAdjunto)
+                _ArchivoImportadoPreviewBox(
+                  hoja: widget.hojas.first,
+                  nombreArchivoOriginal: widget.nombreArchivoOriginal,
                   onTap: _abrirVistaPreviaAmpliada,
-                  child: Container(
-                    width: 140,
-                    height: 180,
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: shapes.cardBorderRadius,
-                      border: Border.all(color: colors.hairline, width: colors.hairlineWidth),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colors.shadow.withValues(alpha: 0.08),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
+                )
+              else
+                Center(
+                  child: GestureDetector(
+                    onTap: _abrirVistaPreviaAmpliada,
+                    child: Container(
+                      width: 140,
+                      height: 180,
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: shapes.cardBorderRadius,
+                        border: Border.all(
+                          color: colors.hairline,
+                          width: colors.hairlineWidth,
                         ),
-                      ],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        if (widget.hojas.isNotEmpty &&
-                            File(widget.hojas.first.ruta).existsSync())
-                          RotatedBox(
-                            quarterTurns:
-                                widget.hojas.first.rotacionGrados ~/ 90,
-                            child: Image.file(
-                              File(widget.hojas.first.ruta),
-                              fit: BoxFit.cover,
-                              width: double.infinity,
-                              height: double.infinity,
-                            ),
-                          )
-                        else
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.image_outlined,
-                                  size: 40, color: colors.onSurfaceMuted),
-                              SizedBox(height: shapes.spaceSmall),
-                              Text(
-                                '${widget.hojas.length} ${widget.hojas.length == 1 ? "hoja" : "hojas"}',
-                                style: typography.labelSubtle.copyWith(
+                        boxShadow: [
+                          BoxShadow(
+                            color: colors.shadow.withValues(alpha: 0.08),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (widget.hojas.isNotEmpty &&
+                              File(widget.hojas.first.ruta).existsSync())
+                            RotatedBox(
+                              quarterTurns:
+                                  widget.hojas.first.rotacionGrados ~/ 90,
+                              child: Image.file(
+                                File(widget.hojas.first.ruta),
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: double.infinity,
+                              ),
+                            )
+                          else
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.image_outlined,
+                                  size: 40,
                                   color: colors.onSurfaceMuted,
-                                  fontWeight: FontWeight.w600,
                                 ),
-                              ),
-                            ],
-                          ),
-                        if (widget.hojas.isNotEmpty &&
-                            File(widget.hojas.first.ruta).existsSync())
-                          Positioned(
-                            top: 8,
-                            left: 8,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '${widget.hojas.length} ${widget.hojas.length == 1 ? "hoja" : "hojas"}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
+                                SizedBox(height: shapes.spaceSmall),
+                                Text(
+                                  '${widget.hojas.length} ${widget.hojas.length == 1 ? "hoja" : "hojas"}',
+                                  style: typography.labelSubtle.copyWith(
+                                    color: colors.onSurfaceMuted,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (widget.hojas.isNotEmpty &&
+                              File(widget.hojas.first.ruta).existsSync())
+                            Positioned(
+                              top: 8,
+                              left: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.7),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${widget.hojas.length} ${widget.hojas.length == 1 ? "hoja" : "hojas"}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
+                          Positioned(
+                            bottom: 8,
+                            right: 8,
+                            child: Icon(
+                              Icons.zoom_in,
+                              size: 20,
+                              color: colors.primary,
+                            ),
                           ),
-                        Positioned(
-                          bottom: 8,
-                          right: 8,
-                          child: Icon(Icons.zoom_in,
-                              size: 20, color: colors.primary),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
               SizedBox(height: shapes.spaceBase),
 
               // Selector de Tipo de documento
@@ -677,5 +730,109 @@ class _GuardarDocumentoScreenState extends ConsumerState<GuardarDocumentoScreen>
           ),
         ),
       );
+  }
+}
+
+class _ArchivoImportadoPreviewBox extends StatelessWidget {
+  const _ArchivoImportadoPreviewBox({
+    required this.hoja,
+    required this.onTap,
+    this.nombreArchivoOriginal,
+  });
+
+  final HojaDocumento hoja;
+  final String? nombreArchivoOriginal;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final shapes = AppShapes.of(context);
+    final typography = AppTypography.of(context);
+    final formato = hoja.formatoArchivo;
+    final (badgeBg, badgeFg) = formatoArchivoColors(colors, formato);
+    final nombre = nombreArchivoOriginal ?? hoja.nombreArchivo;
+    final tamano = formatearTamanoArchivo(hoja.ruta);
+
+    return Material(
+      color: colors.surface,
+      borderRadius: shapes.cardBorderRadius,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: shapes.cardBorderRadius,
+        child: Container(
+          padding: EdgeInsetsDirectional.all(shapes.spaceBase),
+          decoration: BoxDecoration(
+            borderRadius: shapes.cardBorderRadius,
+            border: Border.all(
+              color: colors.hairline,
+              width: colors.hairlineWidth,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 56,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: shapes.mediumBorderRadius,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(formato.icono, color: badgeFg, size: 28),
+                    SizedBox(height: shapes.spaceXSmall * 0.5),
+                    Text(
+                      hoja.extensionArchivo.toUpperCase(),
+                      style: typography.labelUppercase.copyWith(
+                        color: badgeFg,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: shapes.spaceBase),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ArchivoFormatoBadge(
+                      formato: formato,
+                      extensionTexto: hoja.extensionArchivo,
+                    ),
+                    SizedBox(height: shapes.spaceXSmall),
+                    Text(
+                      nombre,
+                      style: typography.titleCard.copyWith(
+                        color: colors.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (tamano != null) ...[
+                      SizedBox(height: shapes.spaceXSmall * 0.5),
+                      Text(
+                        tamano,
+                        style: typography.labelSubtle.copyWith(
+                          color: colors.onSurfaceMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              SizedBox(width: shapes.spaceSmall),
+              Icon(
+                hoja.esPdf ? Icons.zoom_in : Icons.visibility_outlined,
+                color: colors.primary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

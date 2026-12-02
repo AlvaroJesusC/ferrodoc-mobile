@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:ferrodoc_app/features/documentos/domain/models/formato_archivo_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/hoja_documento.dart';
 import 'package:ferrodoc_app/features/documentos/domain/models/tipo_documento.dart';
 
@@ -33,6 +34,16 @@ class Documento {
 
   /// Retorna la cantidad total de páginas u hojas escaneadas.
   int get totalHojas => hojas.length;
+
+  /// Formato físico principal del documento según su primera hoja/archivo.
+  FormatoArchivoDocumento get formatoPrincipal =>
+      hojas.isNotEmpty ? hojas.first.formatoArchivo : FormatoArchivoDocumento.imagen;
+
+  /// Indica si el documento fue cargado como archivo adjunto (PDF, Excel, Word, etc.).
+  bool get esArchivoAdjunto => hojas.isNotEmpty && hojas.first.esArchivoAdjunto;
+
+  /// Indica si el documento corresponde a un archivo PDF importado directamente.
+  bool get esPdfImportado => hojas.isNotEmpty && hojas.first.esPdf;
 
   /// Retorna si el documento tiene monto registrado.
   bool get hasMonto => monto != null && monto! > 0;

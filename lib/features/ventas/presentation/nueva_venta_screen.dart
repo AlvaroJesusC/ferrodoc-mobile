@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ferrodoc_app/features/catalogo/data/repositories/producto_repository_provider.dart';
 import 'package:ferrodoc_app/features/catalogo/domain/models/producto.dart';
 import 'package:ferrodoc_app/features/catalogo/presentation/catalogo_screen.dart';
+import 'package:ferrodoc_app/features/ventas/domain/models/linea_venta.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/cobro_screen.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/controllers/carrito_controller.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/historial_ventas_screen.dart';
+import 'package:ferrodoc_app/features/ventas/presentation/widgets/cantidad_producto_sheet.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/widgets/carrito_bottom_bar.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/widgets/carrito_detalle_sheet.dart';
 import 'package:ferrodoc_app/features/ventas/presentation/widgets/producto_grid_card.dart';
@@ -60,18 +63,52 @@ class _NuevaVentaScreenState extends ConsumerState<NuevaVentaScreen> {
   Future<void> _abrirProductoLibreSheet() async {
     await ProductoLibreSheet.show(
       context,
-      onAgregar: (nombre, precio) {
+      onAgregar: (nombre, precio, cantidad) {
         ref
             .read(carritoNotifierProvider.notifier)
-            .agregarProductoLibre(nombre, precio);
+            .agregarProductoLibre(nombre, precio, cantidad: cantidad);
       },
     );
+  }
+
+  Future<void> _abrirSelectorCantidadProducto(
+    Producto producto,
+    int cantidadEnCarrito,
+  ) async {
+    final nuevaCantidad = await CantidadProductoSheet.show(
+      context,
+      nombreProducto: producto.nombre,
+      precioUnitario: producto.precio,
+      cantidadInicial: cantidadEnCarrito > 0 ? cantidadEnCarrito : 1,
+      estaEnCarrito: cantidadEnCarrito > 0,
+    );
+    if (!mounted || nuevaCantidad == null) return;
+    ref
+        .read(carritoNotifierProvider.notifier)
+        .establecerCantidadProducto(producto, nuevaCantidad);
+  }
+
+  Future<void> _abrirSelectorCantidadLinea(LineaVenta linea) async {
+    final nuevaCantidad = await CantidadProductoSheet.show(
+      context,
+      nombreProducto: linea.nombre,
+      precioUnitario: linea.precioUnitario,
+      cantidadInicial: linea.cantidad,
+      estaEnCarrito: true,
+    );
+    if (!mounted || nuevaCantidad == null) return;
+    ref
+        .read(carritoNotifierProvider.notifier)
+        .establecerCantidadLinea(linea.id, nuevaCantidad);
   }
 
   void _abrirCarritoDetalleSheet() {
     CarritoDetalleSheet.show(
       context,
       onCobrar: _navegarACobro,
+      onCambiarCantidad: (linea) {
+        unawaited(_abrirSelectorCantidadLinea(linea));
+      },
       onQuitar: (linea) {
         final tuple =
             ref.read(carritoNotifierProvider.notifier).quitarLinea(linea.id);
@@ -409,6 +446,14 @@ class _NuevaVentaScreenState extends ConsumerState<NuevaVentaScreen> {
                           ref
                               .read(carritoNotifierProvider.notifier)
                               .agregarProducto(producto);
+                        },
+                        onElegirCantidad: () {
+                          unawaited(
+                            _abrirSelectorCantidadProducto(
+                              producto,
+                              cantidadEnCarrito,
+                            ),
+                          );
                         },
                       );
                     },

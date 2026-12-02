@@ -14,6 +14,7 @@ class CarritoDetalleSheet extends ConsumerWidget {
     required this.onDecrementar,
     required this.onQuitar,
     required this.onVaciar,
+    this.onCambiarCantidad,
     this.onCobrar,
     this.carrito,
     super.key,
@@ -23,6 +24,7 @@ class CarritoDetalleSheet extends ConsumerWidget {
   final ValueChanged<String> onIncrementar;
   final ValueChanged<String> onDecrementar;
   final ValueChanged<LineaVenta> onQuitar;
+  final ValueChanged<LineaVenta>? onCambiarCantidad;
   final VoidCallback onVaciar;
   final VoidCallback? onCobrar;
 
@@ -32,6 +34,7 @@ class CarritoDetalleSheet extends ConsumerWidget {
     required ValueChanged<String> onIncrementar,
     required ValueChanged<String> onDecrementar,
     required ValueChanged<LineaVenta> onQuitar,
+    ValueChanged<LineaVenta>? onCambiarCantidad,
     required VoidCallback onVaciar,
     VoidCallback? onCobrar,
   }) {
@@ -44,6 +47,7 @@ class CarritoDetalleSheet extends ConsumerWidget {
         onIncrementar: onIncrementar,
         onDecrementar: onDecrementar,
         onQuitar: onQuitar,
+        onCambiarCantidad: onCambiarCantidad,
         onVaciar: onVaciar,
         onCobrar: onCobrar,
       ),
@@ -96,10 +100,14 @@ class CarritoDetalleSheet extends ConsumerWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Detalle del carrito',
-                    style: typography.titleSection.copyWith(
-                      color: colors.onSurface,
+                  Expanded(
+                    child: Text(
+                      'Detalle del carrito',
+                      style: typography.titleSection.copyWith(
+                        color: colors.onSurface,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   if (activeCarrito.isNotEmpty)
@@ -154,6 +162,9 @@ class CarritoDetalleSheet extends ConsumerWidget {
                           Navigator.of(context).pop();
                         }
                       },
+                      onCambiarCantidad: onCambiarCantidad != null
+                          ? () => onCambiarCantidad!(linea)
+                          : null,
                       onQuitar: () {
                         onQuitar(linea);
                         if (carrito == null &&
@@ -239,12 +250,14 @@ class _LineaItemRow extends StatelessWidget {
     required this.onIncrementar,
     required this.onDecrementar,
     required this.onQuitar,
+    this.onCambiarCantidad,
   });
 
   final LineaVenta linea;
   final VoidCallback onIncrementar;
   final VoidCallback onDecrementar;
   final VoidCallback onQuitar;
+  final VoidCallback? onCambiarCantidad;
 
   @override
   Widget build(BuildContext context) {
@@ -252,123 +265,159 @@ class _LineaItemRow extends StatelessWidget {
     final shapes = AppShapes.of(context);
     final typography = AppTypography.of(context);
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Nombre y precio unitario
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                linea.nombre,
-                style: typography.bodyMedium.copyWith(
-                  color: colors.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              SizedBox(height: shapes.spaceXSmall * 0.5),
-              Row(
+        // Fila superior: Nombre del producto + botón Quitar
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    linea.precioUnitarioFormateado,
-                    style: typography.labelSubtle.copyWith(
-                      color: colors.onSurfaceMuted,
-                      fontSize: 12,
+                    linea.nombre,
+                    style: typography.bodyMedium.copyWith(
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w600,
                     ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (linea.esProductoLibre) ...[
-                    SizedBox(width: shapes.spaceSmall),
-                    Container(
-                      padding: EdgeInsetsDirectional.symmetric(
-                        horizontal: shapes.spaceSmall * 0.75,
-                        vertical: shapes.spaceXSmall * 0.25,
+                  SizedBox(height: shapes.spaceXSmall * 0.5),
+                  Row(
+                    children: [
+                      Text(
+                        '${linea.precioUnitarioFormateado} c/u',
+                        style: typography.labelSubtle.copyWith(
+                          color: colors.onSurfaceMuted,
+                          fontSize: 12,
+                        ),
                       ),
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        borderRadius: shapes.pillBorderRadius,
-                      ),
-                      child: Text(
-                        'Libre',
-                        style: typography.badgeLabel.copyWith(
-                          color: colors.primary,
-                          fontSize: 10,
+                      if (linea.esProductoLibre) ...[
+                        SizedBox(width: shapes.spaceSmall),
+                        Container(
+                          padding: EdgeInsetsDirectional.symmetric(
+                            horizontal: shapes.spaceSmall * 0.75,
+                            vertical: shapes.spaceXSmall * 0.25,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: shapes.pillBorderRadius,
+                          ),
+                          child: Text(
+                            'Libre',
+                            style: typography.badgeLabel.copyWith(
+                              color: colors.primary,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: Icon(Icons.delete_outline, size: 20, color: colors.error),
+              onPressed: onQuitar,
+              tooltip: 'Quitar',
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        ),
+
+        SizedBox(height: shapes.spaceSmall),
+
+        // Fila inferior: Control de cantidad (con edición manual táctil) y subtotal amplio
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.scaffoldBackground,
+                borderRadius: shapes.pillBorderRadius,
+                border: Border.all(
+                  color: colors.hairline,
+                  width: colors.hairlineWidth,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.remove, size: 16),
+                    color: colors.onSurface,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onDecrementar,
+                  ),
+                  Tooltip(
+                    message: 'Tocar para editar cantidad',
+                    child: InkWell(
+                      onTap: onCambiarCantidad,
+                      borderRadius: shapes.smallBorderRadius,
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.symmetric(
+                          horizontal: shapes.spaceMedium,
+                          vertical: shapes.spaceXSmall,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${linea.cantidad}',
+                              style: typography.buttonLabel.copyWith(
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (onCambiarCantidad != null) ...[
+                              SizedBox(width: shapes.spaceXSmall),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 13,
+                                color: colors.primary,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add, size: 16),
+                    color: colors.primary,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: onIncrementar,
+                  ),
                 ],
               ),
-            ],
-          ),
-        ),
-
-        // Botones táctiles - y +
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.scaffoldBackground,
-            borderRadius: shapes.pillBorderRadius,
-            border: Border.all(
-              color: colors.hairline,
-              width: colors.hairlineWidth,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.remove, size: 16),
-                color: colors.onSurface,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                padding: EdgeInsets.zero,
-                onPressed: onDecrementar,
-              ),
-              Padding(
-                padding: EdgeInsetsDirectional.symmetric(
-                  horizontal: shapes.spaceSmall,
+            SizedBox(width: shapes.spaceMedium),
+            Flexible(
+              child: Text(
+                linea.subtotalFormateado,
+                style: typography.titleCard.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w800,
                 ),
-                child: Text(
-                  '${linea.cantidad}',
-                  style: typography.buttonLabel.copyWith(
-                    color: colors.onSurface,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              IconButton(
-                icon: const Icon(Icons.add, size: 16),
-                color: colors.primary,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                padding: EdgeInsets.zero,
-                onPressed: onIncrementar,
-              ),
-            ],
-          ),
-        ),
-
-        SizedBox(width: shapes.spaceMedium),
-
-        // Subtotal de la línea
-        SizedBox(
-          width: 70,
-          child: Text(
-            linea.subtotalFormateado,
-            style: typography.bodyMedium.copyWith(
-              color: colors.onSurface,
-              fontWeight: FontWeight.w700,
             ),
-            textAlign: TextAlign.end,
-          ),
-        ),
-
-        SizedBox(width: shapes.spaceXSmall),
-
-        // Botón Quitar
-        IconButton(
-          icon: Icon(Icons.delete_outline, size: 20, color: colors.error),
-          onPressed: onQuitar,
-          tooltip: 'Quitar',
+          ],
         ),
       ],
     );

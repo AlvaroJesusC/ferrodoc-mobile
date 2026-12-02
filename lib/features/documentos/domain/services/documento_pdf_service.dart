@@ -35,6 +35,21 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
 
   @override
   Future<Uint8List> generarPdfBytes(Documento documento) async {
+    // Si el documento fue importado directamente como PDF, devolvemos sus bytes originales intactos.
+    if (documento.esPdfImportado) {
+      final file = File(documento.hojas.first.ruta);
+      if (file.existsSync()) {
+        final rawBytes = await file.readAsBytes();
+        if (rawBytes.length >= 4 &&
+            rawBytes[0] == 0x25 &&
+            rawBytes[1] == 0x50 &&
+            rawBytes[2] == 0x44 &&
+            rawBytes[3] == 0x46) {
+          return rawBytes;
+        }
+      }
+    }
+
     final pdf = pw.Document(
       title: documento.titulo.replaceAll('–', '-'),
       author: 'Ferreteria AYM',
@@ -196,6 +211,12 @@ class MultiPageDocumentoPdfService implements DocumentoPdfService {
 
   @override
   Future<String> generarYGuardarPdf(Documento documento) async {
+    if (documento.esPdfImportado) {
+      final existing = File(documento.hojas.first.ruta);
+      if (existing.existsSync()) {
+        return existing.path;
+      }
+    }
     final bytes = await generarPdfBytes(documento);
     final storageDir = await storageService.getStorageDirectory();
     final targetPath = p.join(storageDir.path, '${documento.id}.pdf');
