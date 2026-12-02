@@ -466,6 +466,13 @@ class _NuevaVentaScreenState extends ConsumerState<NuevaVentaScreen> {
             CarritoBottomBar(
               carrito: carrito,
               onOpenDetalle: _abrirCarritoDetalleSheet,
+              onEditarCantidad: () {
+                if (carrito.lineas.length == 1) {
+                  unawaited(_abrirSelectorCantidadLinea(carrito.lineas.first));
+                } else {
+                  _abrirCarritoDetalleSheet();
+                }
+              },
               onCobrar: _navegarACobro,
             ),
           ],

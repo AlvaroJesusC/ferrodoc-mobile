@@ -252,5 +252,52 @@ void main() {
       expect(find.text('1 producto · 100 unidades'), findsOneWidget);
       expect(find.text('Cobrar S/ 50.00'), findsOneWidget);
     });
+
+    testWidgets(
+        'botón lápiz Cant. en la barra del carrito edita directo si hay 1 producto y abre detalle si hay varios',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await prodRepo.saveProducto(_prod('p1', 'Disco de corte DeWalt', 6.50));
+      await prodRepo.saveProducto(_prod('p2', 'Tubo PVC Pavco', 12.50));
+
+      await tester.pumpWidget(_createVentaApp(prodRepo: prodRepo));
+      await tester.pumpAndSettle();
+
+      // Al inicio con carrito vacío no se muestra el lápiz en la barra inferior
+      expect(find.byIcon(Icons.edit_rounded), findsNothing);
+
+      // Tocar el primer producto (+1)
+      await tester.tap(find.text('Disco de corte DeWalt'));
+      await tester.pumpAndSettle();
+
+      // Aparece el botón rápido con lápiz en la barra del carrito
+      expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
+
+      // Al tocarlo con 1 producto abre directamente el editor de cantidad al por mayor
+      await tester.tap(find.byIcon(Icons.edit_rounded));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cantidad en carrito'), findsOneWidget);
+      await tester.tap(find.text('50'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Actualizar a 50 u.'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 producto · 50 unidades'), findsOneWidget);
+      expect(find.text('Cobrar S/ 325.00'), findsOneWidget);
+
+      // Agregar un segundo producto: ahora el lápiz abre el detalle del carrito
+      await tester.tap(find.text('Tubo PVC Pavco'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.edit_rounded));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Detalle del carrito'), findsOneWidget);
+    });
   });
 }
