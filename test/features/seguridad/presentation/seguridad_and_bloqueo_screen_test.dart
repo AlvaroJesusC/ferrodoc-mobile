@@ -417,7 +417,7 @@ void main() {
     );
 
     testWidgets(
-      'botón Confirmar valida manualmente PIN incompleto (<4) y PIN de distinta longitud (6 dígitos)',
+      'no muestra botón Confirmar, permite borrar dígitos en rojo y desbloquea automáticamente PIN de 6 dígitos',
       (tester) async {
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -425,28 +425,40 @@ void main() {
         container.read(seguridadProvider.notifier).crearPin('123456');
         container.read(seguridadProvider.notifier).bloquear();
 
-        await tester.pumpWidget(_createBloqueoApp(container: container));
+        bool desbloqueado = false;
+        await tester.pumpWidget(
+          _createBloqueoApp(
+            container: container,
+            onDesbloqueado: () => desbloqueado = true,
+          ),
+        );
         await tester.pumpAndSettle();
 
-        expect(find.text('Confirmar'), findsOneWidget);
+        // No debe existir botón Confirmar
+        expect(find.text('Confirmar'), findsNothing);
+        expect(find.byIcon(Icons.backspace_rounded), findsOneWidget);
 
-        // Ingresar solo 2 dígitos y tocar Confirmar
+        // Escribir 1, 2, 9 (error), borrar el 9 con backspace rojo y completar 3, 4, 5, 6
         await tester.tap(find.text('1'));
         await tester.pump();
         await tester.tap(find.text('2'));
         await tester.pump();
-        await tester.tap(find.text('Confirmar'));
-        await tester.pumpAndSettle();
-        expect(find.text('Ingresa al menos 4 dígitos'), findsOneWidget);
+        await tester.tap(find.text('9'));
+        await tester.pump();
 
-        // Completar a 4 dígitos y tocar Confirmar contra PIN de 6 dígitos
+        await tester.tap(find.byIcon(Icons.backspace_rounded));
+        await tester.pump();
+
         await tester.tap(find.text('3'));
         await tester.pump();
         await tester.tap(find.text('4'));
         await tester.pump();
-        await tester.tap(find.text('Confirmar'));
+        await tester.tap(find.text('5'));
+        await tester.pump();
+        await tester.tap(find.text('6'));
         await tester.pumpAndSettle();
-        expect(find.text('PIN incorrecto'), findsOneWidget);
+
+        expect(desbloqueado, isTrue);
       },
     );
   });

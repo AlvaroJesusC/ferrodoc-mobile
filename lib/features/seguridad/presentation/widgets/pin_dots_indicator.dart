@@ -25,7 +25,7 @@ class PinDotsIndicator extends StatelessWidget {
       children: List.generate(totalDots, (index) {
         final isFilled = index < length;
         final color = hasError
-            ? Colors.red
+            ? colors.error
             : (isFilled ? colors.primary : colors.hairline);
 
         return Container(

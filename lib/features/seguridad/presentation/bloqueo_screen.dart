@@ -118,17 +118,15 @@ class _BloqueoScreenState extends ConsumerState<BloqueoScreen> {
     }
   }
 
-  void _confirmarPinManual() {
+  void _onClearAll() {
     if (_segundosRestantes > 0) return;
-    if (_pinIngresado.length < 4) {
-      HapticFeedback.heavyImpact();
+    if (_pinIngresado.isNotEmpty) {
       setState(() {
-        _hasError = true;
-        _mensajeError = 'Ingresa al menos 4 dígitos';
+        _pinIngresado = '';
+        _hasError = false;
+        _mensajeError = null;
       });
-      return;
     }
-    _validarPin();
   }
 
   void _validarPin() {
@@ -306,37 +304,15 @@ class _BloqueoScreenState extends ConsumerState<BloqueoScreen> {
 
                         const Spacer(flex: 1),
 
-                        // Teclado numérico táctil
+                        // Teclado numérico táctil (se desbloquea automáticamente al completar el PIN)
                         PinKeypad(
                           onKeyPressed: _onDigitPressed,
                           onDelete: _onDelete,
+                          onClearAll: _onClearAll,
                           onBiometric: _onBiometric,
                           showBiometric: seguridad.usarHuella,
+                          canDelete: _pinIngresado.isNotEmpty,
                           enabled: _segundosRestantes == 0,
-                        ),
-
-                        SizedBox(height: shapes.spaceMedium),
-
-                        // Botón explícito de confirmación del PIN
-                        Padding(
-                          padding: EdgeInsetsDirectional.symmetric(
-                            horizontal: shapes.spaceXLarge,
-                          ),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: _pinIngresado.isNotEmpty &&
-                                      _segundosRestantes == 0
-                                  ? _confirmarPinManual
-                                  : null,
-                              icon: const Icon(Icons.check_rounded),
-                              label: const Text('Confirmar'),
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, 48),
-                                shape: shapes.mediumShape(),
-                              ),
-                            ),
-                          ),
                         ),
 
                         const Spacer(flex: 1),
